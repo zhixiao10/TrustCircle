@@ -1,0 +1,150 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../features/family_shield/models/family_models.dart';
+import '../../features/on_device_ai/engine/trustnet_engine.dart';
+import '../../features/on_device_ai/models/detection_result.dart';
+import '../../features/settings/providers/settings_provider.dart';
+import '../../features/xai_drawer/models/local_forensics.dart';
+import '../../features/xai_drawer/models/xai_report_model.dart';
+import '../constants/app_constants.dart';
+import '../network/api_client.dart';
+import 'demo_data.dart';
+
+/// Gateway to cloud services with graceful offline fallbacks:
+/// every method first tries the FastAPI backend and falls back to on-device/demo data.
+class TrustCircleRepository {
+  TrustCircleRepository(this._api);
+  final ApiClient? _api; // null => backend disabled in settings
+
+  bool get backendEnabled => _api != null;
+  String? get baseUrl => _api?.baseUrl;
+
+  Future<T> _try<T>(Future<T> Function(ApiClient) call, T Function() fallback) async {
+    final api = _api;
+    if (api == null) return fallback();
+    try {
+      return await call(api);
+    } catch (e) {
+      debugPrint('[Repo] backend call failed: $e');
+      return fallback();
+    }
+  }
+
+  Future<bool> isOnline() async => await _api?.health() ?? false;
+
+  Future<({List<FamilyMember> members, bool demo})> family() async {
+    final api = _api;
+    if (api != null) {
+      try {
+        final raw = await api.family(AppConstants.guardianId);
+        return (members: raw.map((e) => FamilyMember.fromJson((e as Map).cast<String, dynamic>())).toList(), demo: false);
+      } catch (e) {
+        debugPrint('[Repo] family fallback: $e');
+      }
+    }
+    return (members: DemoData.family(), demo: true);
+  }
+
+  Future<Metrics24h> metrics() => _try(
+        (a) async => Metrics24h.fromJson(await a.metrics(AppConstants.guardianId)),
+        () => DemoData.metrics,
+      );
+
+  Future<List<SessionSummary>> sessions() => _try(
+        (a) async => (await a.sessions(AppConstants.guardianId))
+            .map((e) => SessionSummary.fromJson((e as Map).cast<String, dynamic>()))
+            .toList(),
+        DemoData.sessions,
+      );
+
+  /// Loads the stored forensic report for a session, or builds one locally.
+  Future<XaiReport> reportFor(String code, {String? fallbackTranscript, DetectionResult? fallbackRisk}) async {
+    final local = () {
+      final transcript = fallbackTranscript ?? DemoData.dadScamTranscript;
+      final heuristic = HeuristicTrustNetEngine();
+      return LocalForensics.build(transcript, fallbackRisk ?? heuristic.explain(transcript),
+          analyzeSentence: heuristic.explain);
+    };
+    return _try((a) async => XaiReport.fromJson(await a.report(code)), local);
+  }
+
+  /// Persists a detection and runs the multi-agent XAI pass (Llama-3-Taiwan-70B / rule-based).
+  Future<XaiReport> forensics({
+    required String transcript,
+    required DetectionResult risk,
+    String channel = 'VOICE_CALL',
+    String? sessionCode,
+  }) async {
+    final heuristic = HeuristicTrustNetEngine();
+    XaiReport local() => LocalForensics.build(transcript, risk, analyzeSentence: heuristic.explain);
+    return _try((a) async {
+      final saved = await a.analyze(
+        transcript: transcript,
+        channel: channel,
+        userId: AppConstants.guardianId,
+        sessionCode: sessionCode,
+      );
+      final code = saved['session_code'] as String;
+      return XaiReport.fromJson(await a.forensics(code, transcript));
+    }, local);
+  }
+
+  // ---- Scambaiting -------------------------------------------------------------------
+  Future<({String code, Bi opening})> scambaitStart({String? caller}) async {
+    final fallback = (code: DemoData.newSessionCode(), opening: DemoData.stallReply(0));
+    return _try((a) async {
+      final r = await a.scambaitStart(AppConstants.guardianId, caller: caller);
+      return (code: r['session_code'] as String, opening: Bi.fromJson(r['opening']));
+    }, () => fallback);
+  }
+
+  Future<({Bi reply, ScambaitIntel intel})> scambaitTurn(
+      String code, String text, int elapsed, ScambaitIntel current) async {
+    ({Bi reply, ScambaitIntel intel}) local() {
+      final bank = RegExp(r'臺灣銀行|台灣銀行|Bank of Taiwan').firstMatch(text)?.group(0);
+      final acct = RegExp(r'(?:\(\d{3}\)\s*)?\d{4}(?:-\d{3,5}){1,4}').firstMatch(text)?.group(0);
+      final url = RegExp(r'https?://[^\s，。]+').firstMatch(text)?.group(0);
+      final turns = current.turns + 1;
+      return (
+        reply: DemoData.stallReply(turns),
+        intel: current.copyWith(
+          turns: turns,
+          stalledSeconds: current.stalledSeconds + elapsed,
+          bank: bank ?? current.bank,
+          account: acct ?? current.account,
+          url: url ?? current.url,
+        ),
+      );
+    }
+
+    return _try((a) async {
+      final r = await a.scambaitTurn(code, text, elapsed);
+      return (reply: Bi.fromJson(r['ai_reply']), intel: ScambaitIntel.fromJson((r['intel'] as Map).cast<String, dynamic>()));
+    }, local);
+  }
+
+  Future<void> report165(String code) => _try((a) async {
+        await a.report165(code);
+      }, () {});
+
+  Future<void> syncLanguage(String code) => _try((a) => a.setLanguage(AppConstants.guardianId, code), () {});
+}
+
+final apiClientProvider = Provider<ApiClient?>((ref) {
+  final s = ref.watch(settingsProvider);
+  return s.useBackend ? ApiClient(s.backendUrl) : null;
+});
+
+final repositoryProvider = Provider<TrustCircleRepository>(
+    (ref) => TrustCircleRepository(ref.watch(apiClientProvider)));
+
+/// Loads the best on-device engine once.
+final engineProvider = FutureProvider<TrustNetEngine>((ref) async {
+  final engine = await createTrustNetEngine();
+  ref.onDispose(engine.dispose);
+  return engine;
+});
+
+final backendOnlineProvider =
+    FutureProvider<bool>((ref) => ref.watch(repositoryProvider).isOnline());

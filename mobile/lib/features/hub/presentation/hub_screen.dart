@@ -1,0 +1,349 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/data/trustcircle_repository.dart';
+import '../../../core/localization/app_strings.dart';
+import '../../../core/theme/app_theme.dart';
+import '../../../core/widgets/glass.dart';
+import '../../../core/widgets/lang_switcher.dart';
+import '../../../core/widgets/risk_gauge.dart';
+import '../../family_shield/models/family_models.dart';
+import '../../family_shield/presentation/family_shield_dashboard_view.dart';
+import '../../family_shield/providers/family_shield_provider.dart';
+import '../../on_device_ai/models/detection_result.dart';
+import '../../xai_drawer/presentation/multi_agent_xai_bottom_sheet.dart';
+
+/// Screen 2: Omnichannel Defense Hub & Family Shield.
+class HubScreen extends ConsumerWidget {
+  const HubScreen({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(stringsProvider);
+    return RefreshIndicator(
+      color: TC.cyan,
+      backgroundColor: TC.surface,
+      onRefresh: () async {
+        refreshHub(ref);
+        await ref.read(metricsProvider.future);
+      },
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        children: [
+          const _Header(),
+          const SizedBox(height: 16),
+          const _MetricCard(),
+          const SizedBox(height: 20),
+          const FamilyShieldDashboardView(),
+          const SizedBox(height: 8),
+          const _ScanCard(),
+          const SizedBox(height: 20),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+            child: Text('🕘  ${s.t('recent.title')}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          ),
+          const _RecentList(),
+        ],
+      ),
+    );
+  }
+}
+
+class _Header extends ConsumerWidget {
+  const _Header();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(stringsProvider);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            gradient: TC.brandGradient,
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [BoxShadow(color: TC.indigo.withValues(alpha: 0.5), blurRadius: 16)],
+          ),
+          child: const Icon(Icons.shield_rounded, color: Colors.white),
+        ),
+        const SizedBox(width: 12),
+        const Expanded(
+          child: Text('TrustCircle', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.3)),
+        ),
+        const LangSwitcher(),
+      ]),
+      const SizedBox(height: 12),
+      Row(children: [
+        const PulseDot(color: TC.safe, size: 8),
+        const SizedBox(width: 2),
+        Flexible(
+          child: Text(s.t('hub.privacy'),
+              style: const TextStyle(color: TC.safe, fontWeight: FontWeight.w700, fontSize: 13)),
+        ),
+      ]),
+    ]);
+  }
+}
+
+class _MetricCard extends ConsumerWidget {
+  const _MetricCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(stringsProvider);
+    final m = ref.watch(metricsProvider);
+    final data = m.value;
+    return GlassCard(
+      gradient: LinearGradient(
+        colors: [TC.indigo.withValues(alpha: 0.35), TC.cyan.withValues(alpha: 0.10)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ),
+      borderColor: TC.indigo.withValues(alpha: 0.5),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(s.t('hub.metric.title'), style: const TextStyle(color: TC.textMid, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: (data?.total ?? 0).toDouble()),
+            duration: const Duration(milliseconds: 900),
+            curve: Curves.easeOutCubic,
+            builder: (_, v, __) => Text(v.round().toString(),
+                key: const Key('metric_total'),
+                style: const TextStyle(fontSize: 58, fontWeight: FontWeight.w800, height: 1)),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(s.t('hub.metric.sub'), style: const TextStyle(color: TC.textMid, fontSize: 12.5, height: 1.3)),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 14),
+        Row(children: [
+          for (final e in const [
+            ('VOICE_CALL', Icons.call_rounded),
+            ('SMS', Icons.sms_rounded),
+            ('WEB_LINK', Icons.link_rounded),
+          ])
+            Expanded(
+              child: Container(
+                margin: const EdgeInsets.only(right: 8),
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(children: [
+                  Icon(e.$2, size: 18, color: TC.cyan),
+                  const SizedBox(width: 6),
+                  Text('${data?.byChannel[e.$1] ?? 0}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(s.t('channel.${e.$1}'),
+                        overflow: TextOverflow.ellipsis, style: const TextStyle(color: TC.textMid, fontSize: 11)),
+                  ),
+                ]),
+              ),
+            ),
+        ]),
+      ]),
+    );
+  }
+}
+
+class _ScanCard extends ConsumerStatefulWidget {
+  const _ScanCard();
+  @override
+  ConsumerState<_ScanCard> createState() => _ScanCardState();
+}
+
+class _ScanCardState extends ConsumerState<_ScanCard> {
+  final _ctrl = TextEditingController();
+  DetectionResult? _result;
+  String _scanned = '';
+  bool _busy = false;
+
+  static const _sample = '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。';
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scan() async {
+    final text = _ctrl.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _busy = true);
+    final engine = await ref.read(engineProvider.future);
+    final r = await engine.analyze(text);
+    if (!mounted) return;
+    setState(() {
+      _result = r;
+      _scanned = text;
+      _busy = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = ref.watch(stringsProvider);
+    final l = ref.watch(localeProvider);
+    final r = _result;
+    return GlassCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          const Icon(Icons.travel_explore_rounded, color: TC.cyan),
+          const SizedBox(width: 8),
+          Text(s.t('scan.title'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+        ]),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('scan_input'),
+          controller: _ctrl,
+          minLines: 2,
+          maxLines: 4,
+          style: const TextStyle(fontSize: 14.5),
+          decoration: InputDecoration(
+            hintText: s.t('scan.hint'),
+            hintStyle: const TextStyle(color: TC.textLow),
+            filled: true,
+            fillColor: Colors.black.withValues(alpha: 0.25),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(children: [
+          TextButton(
+            key: const Key('scan_sample_button'),
+            onPressed: () {
+              _ctrl.text = _sample;
+              _scan();
+            },
+            child: Text(s.t('scan.sample'), style: const TextStyle(color: TC.cyan, fontWeight: FontWeight.w700)),
+          ),
+          const Spacer(),
+          FilledButton(
+            key: const Key('scan_button'),
+            onPressed: _busy ? null : _scan,
+            style: FilledButton.styleFrom(
+              backgroundColor: TC.indigo,
+              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            child: Text(s.t('scan.button'), style: const TextStyle(fontWeight: FontWeight.w800)),
+          ),
+        ]),
+        if (r != null) ...[
+          const Divider(height: 28, color: TC.outline),
+          Center(child: RiskGauge(score: r.score, size: 190, label: s.riskLabel(r.score))),
+          const SizedBox(height: 8),
+          Center(
+            child: Text(l.isZh ? r.snippetZh : r.snippetEn,
+                key: const Key('scan_snippet'),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontWeight: FontWeight.w700, color: TC.riskColor(r.score))),
+          ),
+          if (r.matches.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.center, children: [
+              for (final m in r.matches)
+                StatusPill(label: m.term, color: TC.riskColor(r.score), dot: false),
+            ]),
+          ],
+          if (r.score >= RiskThresholds.suspicious) ...[
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              key: const Key('scan_evidence_button'),
+              onPressed: () => showXaiDrawer(
+                context,
+                report: ref.read(repositoryProvider).forensics(
+                      transcript: _scanned,
+                      risk: r,
+                      channel: _scanned.contains('http') ? 'WEB_LINK' : 'SMS',
+                    ),
+              ),
+              icon: const Icon(Icons.fact_check_rounded, size: 18),
+              label: Text(s.t('scan.evidence')),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: TC.outline),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ],
+        ],
+      ]),
+    );
+  }
+}
+
+class _RecentList extends ConsumerWidget {
+  const _RecentList();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(stringsProvider);
+    final l = ref.watch(localeProvider);
+    final sessions = ref.watch(recentSessionsProvider);
+    return sessions.when(
+      loading: () => const GlassCard(child: SizedBox(height: 60, child: Center(child: CircularProgressIndicator()))),
+      error: (e, _) => GlassCard(child: Text('$e')),
+      data: (list) {
+        if (list.isEmpty) {
+          return GlassCard(child: Center(child: Text(s.t('recent.empty'), style: const TextStyle(color: TC.textMid))));
+        }
+        return Column(children: [
+          for (final x in list.take(6)) _SessionTile(x: x, l: l, s: s),
+        ]);
+      },
+    );
+  }
+}
+
+class _SessionTile extends ConsumerWidget {
+  const _SessionTile({required this.x, required this.l, required this.s});
+  final SessionSummary x;
+  final AppLocale l;
+  final S s;
+
+  static const _icons = {
+    'VOICE_CALL': Icons.call_rounded,
+    'SMS': Icons.sms_rounded,
+    'WEB_LINK': Icons.link_rounded,
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final c = TC.riskColor(x.score);
+    return GlassCard(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      radius: 18,
+      onTap: x.score < RiskThresholds.suspicious
+          ? null
+          : () => showXaiDrawer(context, report: ref.read(repositoryProvider).reportFor(x.code)),
+      child: Row(children: [
+        Container(
+          width: 40,
+          height: 40,
+          decoration: BoxDecoration(color: c.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(12)),
+          child: Icon(_icons[x.channel] ?? Icons.shield, color: c, size: 20),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(x.snippet.of(l), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+            const SizedBox(height: 2),
+            Text('${s.t('channel.${x.channel}')} · ${x.ago(l)}', style: const TextStyle(color: TC.textLow, fontSize: 12)),
+          ]),
+        ),
+        Text('${x.score.round()}', style: TextStyle(color: c, fontSize: 20, fontWeight: FontWeight.w800)),
+      ]),
+    );
+  }
+}
