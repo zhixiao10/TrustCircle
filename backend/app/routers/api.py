@@ -48,7 +48,11 @@ def analyze(req: AnalyzeRequest, db: Session = Depends(get_db)):
 async def forensics(code: str, req: ForensicsRequest, db: Session = Depends(get_db)):
     """Run the multi-agent XAI pass (Llama-3-Taiwan-70B, rule-based fallback) and store it."""
     sess = _session_or_404(db, code)
-    report = await run_llm_forensics(req.transcript, analyze_text(req.transcript))
+    report = await run_llm_forensics(
+        req.transcript,
+        analyze_text(req.transcript),
+        audio_telemetry=req.audio_telemetry,
+    )
     svc.save_report(db, sess, report)
     return svc.build_payload(db, sess)
 
@@ -112,7 +116,7 @@ def scambait_start(req: ScambaitStartRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/scambaiting/{code}/turn")
-def scambait_turn(code: str, req: ScambaitTurnRequest, db: Session = Depends(get_db)):
+async def scambait_turn(code: str, req: ScambaitTurnRequest, db: Session = Depends(get_db)):
     sess = _session_or_404(db, code)
     intel = sess.intel
     if intel is None:
@@ -124,7 +128,13 @@ def scambait_turn(code: str, req: ScambaitTurnRequest, db: Session = Depends(get
     intel.extracted_account_number = found["account_number"] or intel.extracted_account_number
     intel.extracted_url = found["url"] or intel.extracted_url
     db.commit()
-    return {"ai_reply": scambaiting.next_reply(intel.turns_count), "intel": svc.intel_dict(intel)}
+    intel_payload = svc.intel_dict(intel)
+    reply = await scambaiting.generate_reply_async(
+        intel.turns_count,
+        scammer_text=req.scammer_text,
+        current_intel=intel_payload,
+    )
+    return {"ai_reply": reply, "intel": intel_payload}
 
 
 @router.get("/scambaiting/{code}/summary")

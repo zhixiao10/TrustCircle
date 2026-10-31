@@ -1,8 +1,13 @@
-Place the TrustNet V55 INT8 model here as `v55_champion_quantized.onnx`.
+Bundled Model: `v55_champion_quantized.onnx` (TrustNet V55 2-Layer Neural Network MLP)
 
-Contract expected by `OnnxTrustNetEngine`:
-- input  `input`  : float32 [1, N], N = number of lexicon features (see `lexicon.dart`)
-- output          : scalar probability in [0,1] (a raw logit is auto-sigmoided)
+Contract used by `OnnxTrustNetEngine` and backend `risk_engine.py`:
+- input  `input`  : float32 [1, 128]
+    * [0..49]   (50 dims): Normalized activations of the 50 bilingual scam lexicon & paraphrase patterns
+    * [50..63]  (14 dims): Compositional semantic frames (Asset/Action/Container/Coercion roots) & cross-category interactions
+    * [64..127] (64 dims): L2-normalized signed character/subword 2-gram & 3-gram FNV-1a hashed embeddings
+- output `output` : float32 [1, 1] scalar probability in [0, 1]
+    * < 0.28        -> SAFE (UI 0-29)
+    * 0.28 .. 0.50  -> SUSPICIOUS (UI 30-59)
+    * >= 0.50       -> HIGH_RISK_DANGER (UI 60-100)
 
-When the file is absent (or on web) the app transparently uses the deterministic
-lexicon engine, which has the same interface and the same risk thresholds.
+Training & export script: `backend/scripts/train_trustnet_v55.py`.

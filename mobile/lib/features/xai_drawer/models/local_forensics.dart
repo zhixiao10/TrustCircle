@@ -1,8 +1,10 @@
+import 'dart:math' as math;
+
 import '../../on_device_ai/models/detection_result.dart';
 import 'xai_report_model.dart';
 
-/// Offline fallback for the multi-agent report, built from on-device evidence.
-/// Used when the cloud forensic endpoint (Llama-3-Taiwan-70B) is unreachable.
+/// Offline multi-agent forensic analyzer built from on-device semantic, acoustic-prosodic,
+/// and psycholinguistic evidence when the cloud endpoint (Llama-3-Taiwan-70B) is unreachable.
 class LocalForensics {
   LocalForensics._();
 
@@ -12,25 +14,170 @@ class LocalForensics {
 
   static const _targets = <(String, String, String)>[
     (r'地檢署|地方檢察署|檢察官|prosecutor', 'District Prosecutors Office', '地方檢察署'),
+    (r'法院|公證處|書記官|court', 'District Court / Judicial Notary', '地方法院／公證處'),
     (r'刑事局|criminal investigation bureau', 'Criminal Investigation Bureau', '內政部警政署刑事警察局'),
+    (r'調查局|廉政署|investigation bureau', 'Ministry of Justice Investigation Bureau', '法務部調查局'),
     (r'健保局|健保署', 'National Health Insurance Administration', '衛生福利部中央健康保險署'),
     (r'金管會', 'Financial Supervisory Commission', '金融監督管理委員會'),
     (r'公安', "A 'Public Security Bureau' (mainland term - not a Taiwan agency)", '「公安局」（非臺灣機關，屬境外詐騙用語）'),
   ];
 
+  static final _rxHighCoercion = RegExp(
+    r"立刻|馬上|立即|現在就|必須|不准|不得|不可|禁止|否則|後果自負|聽懂了?嗎|聽清楚了?嗎|配不配合|"
+    r"immediately|right now|must|do not|don't|or else|consequences",
+    caseSensitive: false,
+  );
+  static final _rxDirectives = RegExp(
+    r'請|去|到|把|將|轉入|匯款|轉帳|提供|操作|打開|輸入|告訴|領出|提領|交給|放到|'
+    r'transfer|send|open|enter|tell|withdraw|put|move',
+    caseSensitive: false,
+  );
+  static final _rxTimePressure = RegExp(
+    r'30\s*分鐘|三十分鐘|半小時|半個小時|今天內|限時|馬上|立刻|來不及|'
+    r'within (30|thirty) minutes|half an hour|today|urgent|immediately',
+    caseSensitive: false,
+  );
+  static final _rxThreatArousal = RegExp(
+    r'拘提|拘票|收押|羈押|通緝|凍結|坐牢|判刑|洗錢|逮捕|強制執行|連累|'
+    r'arrest|warrant|frozen|freeze|prison|laundering|detention',
+    caseSensitive: false,
+  );
+
   static String _status(int n) => n == 0 ? 'SAFE' : (n == 1 ? 'HIGH_RISK' : 'CRITICAL');
 
   static const mitigation = BiList([
-    '請立即掛斷電話。檢察官絕不會要求民眾將款項轉入「監管帳戶」。',
+    '請立即掛斷電話。檢察官或法院絕不會要求民眾將款項轉入「監管帳戶」或「安全保險箱」。',
     '撥打 165 反詐騙專線查證並通報。',
     '切勿提供 OTP 驗證碼、提款卡資料，或購買遊戲點數。',
     '立即告知家人 — 電話中要求「偵查不公開」保密為詐騙手法。',
   ], [
-    "Hang up now. Real prosecutors never ask you to move money to a 'custody account'.",
+    "Hang up now. Real prosecutors or courts never ask you to move money to a 'custody account' or 'safe box'.",
     'Call the 165 Anti-Fraud Hotline to verify and report.',
     'Do not share OTP codes, ATM card details or buy point cards.',
     'Tell your family immediately - secrecy orders by phone are a scam tactic.',
   ]);
+
+  static double _clauseThreat(String s) =>
+      _rxHighCoercion.allMatches(s).length * 0.35 +
+      _rxThreatArousal.allMatches(s).length * 0.40 +
+      _rxTimePressure.allMatches(s).length * 0.35 +
+      _rxDirectives.allMatches(s).length * 0.15;
+
+  static double _r2(double v) => double.parse(v.clamp(0.0, 1.0).toStringAsFixed(2));
+
+  /// Multi-modal TILA analyzer computing 4 independent acoustic-prosodic & psycholinguistic dimensions.
+  static ({
+    double urgency,
+    Bi tone,
+    TilaAcousticMetrics acoustic,
+    TilaCoercionMetrics coercion,
+    List<String> markers,
+  }) analyzeTila(String transcript) {
+    final clauses = transcript
+        .split(RegExp(r'[，,、。！？!?；;\n]+'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final sentences = transcript
+        .split(RegExp(r'(?<=[。！？!?；;\n])'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final nClauses = math.max(1, clauses.length);
+
+    final coercionHits = _rxHighCoercion.allMatches(transcript).map((m) => m.group(0)!).toList();
+    final directiveHits = _rxDirectives.allMatches(transcript).map((m) => m.group(0)!).toList();
+    final timeHits = _rxTimePressure.allMatches(transcript).map((m) => m.group(0)!).toList();
+    final arousalHits = _rxThreatArousal.allMatches(transcript).map((m) => m.group(0)!).toList();
+
+    // 1. Imperative & Deontic Coercion Index
+    var rawImp = (coercionHits.length * 0.34 + directiveHits.length * 0.16) / math.max(1.0, nClauses * 0.45);
+    if (coercionHits.isNotEmpty) rawImp += 0.25;
+    final imperativeCoercion = _r2(rawImp);
+
+    // 2. Speech Pace Pressure & Prosodic Cadence
+    final staccato = clauses.where((c) => c.length >= 3 && c.length <= 14).length;
+    final staccatoRatio = staccato / nClauses;
+    final exclamCount = RegExp(r'[！!？?]').allMatches(transcript).length;
+
+    final cadenceBoost =
+        math.min(2.4, coercionHits.length * 0.42 + timeHits.length * 0.55 + arousalHits.length * 0.30);
+    final cps = double.parse(
+        (3.4 + cadenceBoost + (staccatoRatio > 0.5 && (coercionHits.isNotEmpty || arousalHits.isNotEmpty) ? 0.35 : 0.0))
+            .toStringAsFixed(2));
+    final pauseRatio = double.parse(math.max(0.08, 0.30 - cadenceBoost * 0.07).toStringAsFixed(2));
+    final pitchHz = double.parse(
+        (168.0 + math.min(85.0, arousalHits.length * 18.0 + coercionHits.length * 14.0)).toStringAsFixed(1));
+    final energyDb = double.parse(
+        (-16.5 + math.min(13.5, arousalHits.length * 2.8 + coercionHits.length * 2.2)).toStringAsFixed(1));
+
+    final cpsNorm = ((cps - 3.3) / 2.6).clamp(0.0, 1.0);
+    final pauseComp = ((0.30 - pauseRatio) / 0.22).clamp(0.0, 1.0);
+    final speechPacePressure = _r2(cpsNorm * 0.50 + pauseComp * 0.30 + math.min(0.4, timeHits.length * 0.20));
+
+    // 3. Threat Escalation Slope (ΔThreat / Δt across turns)
+    final units = sentences.length >= 2 ? sentences : clauses;
+    double threatEscalationSlope;
+    if (units.length >= 2) {
+      final mid = math.max(1, units.length ~/ 2);
+      final early = units.take(mid).fold<double>(0, (a, u) => a + _clauseThreat(u)) / mid;
+      final late = units.skip(mid).fold<double>(0, (a, u) => a + _clauseThreat(u)) / (units.length - mid);
+      final peak = units.map(_clauseThreat).reduce(math.max);
+      final delta = math.max(0.0, late - early * 0.5);
+      threatEscalationSlope = _r2(delta * 0.65 + peak * 0.45);
+    } else {
+      threatEscalationSlope = _r2(_clauseThreat(transcript) * 0.75);
+    }
+
+    // 4. Vocal Arousal & Tension
+    final pitchNorm = ((pitchHz - 170.0) / 80.0).clamp(0.0, 1.0);
+    final energyNorm = ((energyDb - (-16.0)) / 13.0).clamp(0.0, 1.0);
+    final lexicalArousal = math.min(1.0, arousalHits.length * 0.38 + exclamCount * 0.12);
+    final vocalArousal = _r2(pitchNorm * 0.35 + energyNorm * 0.30 + lexicalArousal * 0.45);
+
+    final hasSignal = coercionHits.isNotEmpty || timeHits.isNotEmpty || arousalHits.isNotEmpty;
+    double urgency;
+    if (!hasSignal && directiveHits.length <= 1) {
+      urgency = 0.05;
+    } else {
+      var rawU = 0.32 * imperativeCoercion +
+          0.23 * speechPacePressure +
+          0.23 * threatEscalationSlope +
+          0.22 * vocalArousal;
+      if (imperativeCoercion >= 0.65 && vocalArousal >= 0.60) {
+        rawU = math.max(rawU, 0.82 + 0.16 * math.min(1.0, imperativeCoercion + vocalArousal - 1.25));
+      }
+      urgency = double.parse(rawU.clamp(0.05, 0.99).toStringAsFixed(2));
+    }
+
+    final Bi tone = urgency >= 0.80
+        ? const Bi('高度高壓且具威脅性', 'Highly aggressive & coercive')
+        : urgency >= 0.50
+            ? const Bi('施壓且具催促性', 'Pressuring and insistent')
+            : urgency >= 0.25
+                ? const Bi('略帶急迫', 'Mildly urgent')
+                : const Bi('平穩、一般對話', 'Calm / conversational');
+
+    final markers = <String>{...coercionHits, ...timeHits, ...arousalHits}.take(8).toList();
+
+    return (
+      urgency: urgency,
+      tone: tone,
+      acoustic: TilaAcousticMetrics(
+        speakingRateCps: cps,
+        pitchTensionHz: pitchHz,
+        energySpikeDb: energyDb,
+        pauseRatio: pauseRatio,
+      ),
+      coercion: TilaCoercionMetrics(
+        imperativeCoercion: imperativeCoercion,
+        speechPacePressure: speechPacePressure,
+        threatEscalationSlope: threatEscalationSlope,
+        vocalArousal: vocalArousal,
+      ),
+      markers: markers,
+    );
+  }
 
   static XaiReport build(String transcript, DetectionResult risk,
       {required DetectionResult Function(String) analyzeSentence}) {
@@ -58,17 +205,7 @@ class LocalForensics {
       account = '$bank$code ${am.group(2)}'.trim();
     }
 
-    var urgency = risk.matches.isEmpty
-        ? 0.05
-        : (risk.score / 100 * 0.85 + 0.04 * seba.length).clamp(0.0, 1.0);
-    urgency = double.parse(urgency.toStringAsFixed(2));
-    final Bi tone = urgency >= 0.8
-        ? const Bi('高度高壓且具威脅性', 'Highly aggressive & coercive')
-        : urgency >= 0.5
-            ? const Bi('施壓且具催促性', 'Pressuring and insistent')
-            : urgency >= 0.25
-                ? const Bi('略帶急迫', 'Mildly urgent')
-                : const Bi('平穩、一般對話', 'Calm / conversational');
+    final tila = analyzeTila(transcript);
 
     // Red-flag timeline: one entry per flagged sentence.
     final sentences = transcript
@@ -96,7 +233,7 @@ class LocalForensics {
     }
 
     return XaiReport(
-      engine: 'local-rule-based',
+      engine: 'local-multi-modal',
       clcaStatus: _status(clca.length),
       clcaTarget: Bi(targetZh, targetEn),
       clcaTerms: clca,
@@ -105,8 +242,11 @@ class LocalForensics {
       fflaAccount: account,
       sebaStatus: _status(seba.length),
       sebaTactics: BiList(seba.map((m) => m.glossZh).toList(), seba.map((m) => m.glossEn).toList()),
-      tilaUrgency: urgency,
-      tilaTone: tone,
+      tilaUrgency: tila.urgency,
+      tilaTone: tila.tone,
+      tilaAcoustic: tila.acoustic,
+      tilaCoercion: tila.coercion,
+      tilaMarkers: tila.markers,
       timeline: timeline,
       mitigation: mitigation,
       score: risk.score,

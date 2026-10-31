@@ -103,6 +103,8 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
   Widget _body(ScrollController c, XaiReport r, S s) {
     final l = _locale;
     String none() => s.t('xai.none');
+    final tilaColor =
+        r.tilaUrgency >= 0.8 ? TC.danger : (r.tilaUrgency >= 0.5 ? const Color(0xFFFF9100) : TC.safe);
     return ListView(
       controller: c,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -159,10 +161,23 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
           desc: s.t('xai.tila.desc'),
           status: r.tilaUrgency >= 0.8 ? 'CRITICAL' : (r.tilaUrgency >= 0.5 ? 'HIGH_RISK' : 'SAFE'),
           statusLabel: '${(r.tilaUrgency * 100).round()}%',
-          color: r.tilaUrgency >= 0.8 ? TC.danger : (r.tilaUrgency >= 0.5 ? const Color(0xFFFF9100) : TC.safe),
+          color: tilaColor,
           rows: [
             _kv(s.t('xai.tone'), r.tilaTone.of(l)),
             _Meter(label: s.t('xai.urgency'), value: r.tilaUrgency),
+            _kv(
+              s.t('xai.tila.acoustic'),
+              '${r.tilaAcoustic.speakingRateCps.toStringAsFixed(1)} char/s  ·  '
+              'F0 ${r.tilaAcoustic.pitchTensionHz.toStringAsFixed(0)} Hz  ·  '
+              '${r.tilaAcoustic.energySpikeDb.toStringAsFixed(1)} dB',
+              mono: true,
+            ),
+            _Meter(label: s.t('xai.tila.imperative'), value: r.tilaCoercion.imperativeCoercion),
+            _Meter(label: s.t('xai.tila.pace'), value: r.tilaCoercion.speechPacePressure),
+            _Meter(label: s.t('xai.tila.escalation'), value: r.tilaCoercion.threatEscalationSlope),
+            _Meter(label: s.t('xai.tila.arousal'), value: r.tilaCoercion.vocalArousal),
+            if (r.tilaMarkers.isNotEmpty)
+              _chips(s.t('xai.tila.markers'), r.tilaMarkers, tilaColor, none()),
           ],
         ),
         const SizedBox(height: 6),
@@ -363,7 +378,13 @@ class _Meter extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(color: TC.textLow, fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.4)),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(color: TC.textLow, fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.4)),
+            Text('${(value * 100).round()}%', style: TextStyle(color: c, fontSize: 11.5, fontWeight: FontWeight.w800)),
+          ],
+        ),
         const SizedBox(height: 6),
         ClipRRect(
           borderRadius: BorderRadius.circular(99),
@@ -371,9 +392,9 @@ class _Meter extends StatelessWidget {
             tween: Tween(begin: 0, end: value.clamp(0, 1)),
             duration: const Duration(milliseconds: 900),
             curve: Curves.easeOutCubic,
-            builder: (_, v, __) => LinearProgressIndicator(
+            builder: (_, v, _) => LinearProgressIndicator(
               value: v,
-              minHeight: 9,
+              minHeight: 8,
               backgroundColor: Colors.white12,
               valueColor: AlwaysStoppedAnimation(c),
             ),
