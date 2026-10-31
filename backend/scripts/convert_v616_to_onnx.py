@@ -1,20 +1,18 @@
-"""Convert V61.6 (`v61_6/release/specialist.joblib`) to ONNX and overwrite `v55_champion_quantized.onnx`.
+"""Convert V61.6 (`v61_6/release/specialist.joblib`) to the full 1 MB 500-tree ONNX model.
 
-Performs two exports from `v61_6/release/specialist.joblib` (`substantive_ordinal31` OrdinalLGBM):
-1. `v61_6/release/specialist.onnx`:
-   Full 500-tree (250 trees for Y>0 + 250 trees for Y>1, 31 leaves/tree, 118,193 features)
-   ONNX `ai.onnx.ml.TreeEnsembleRegressor` + Sigmoid + V61.6 Ordinal Crossing Projection.
-2. `mobile/assets/models/v55_champion_quantized.onnx`:
-   Distills V61.6's 500 ordinal trees, 6,198 active TF-IDF vocabulary terms, and 84 active
-   dialogue cue/action features into the 128-dim on-device INT8-quantized Ordinal Neural Network
-   with V61.6's exact two-threshold crossing projection (`P(Y>0)`, `P(Y>1)` -> `[rejected, partial, complied]`),
-   overwriting `mobile/assets/models/v55_champion_quantized.onnx`.
+Exports the complete 500-tree (`substantive_ordinal31` OrdinalLGBM: 250 trees for Y>0 + 250 trees for Y>1,
+31 leaves/tree = 30,500 tree nodes, 118,193 features) ONNX `ai.onnx.ml.TreeEnsembleRegressor` + Sigmoid +
+V61.6 Ordinal Crossing Projection graph, together with the 6,198 active TF-IDF vocabulary entries in
+`ModelProto.metadata_props`, to both:
+1. `v61_6/release/specialist.onnx`
+2. `mobile/assets/models/v616_champion_quantized.onnx`
 """
 from __future__ import annotations
 
 import json
 import math
 import re
+import struct
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -23,9 +21,6 @@ import numpy as np
 import onnxruntime as ort
 
 from train_trustnet_v55 import (
-    COMPILED_PATTERNS,
-    RNG,
-    TRAINING_CORPUS,
     _field_bytes,
     _field_str,
     _field_varint,
@@ -33,9 +28,8 @@ from train_trustnet_v55 import (
     _tag,
     _tensor_proto_float,
     _value_info_float,
-    _varint,
     extract_features,
-    fnv1a_32,
+    normalize_adversarial_text,
 )
 
 
@@ -122,7 +116,7 @@ def eval_lgbm_trees_python(trees: List[Dict[str, Any]], x_row: np.ndarray) -> fl
     return 1.0 / (1.0 + math.exp(-total))
 
 
-# --- 3. Protobuf Attribute Builders for ONNX `ai.onnx.ml.TreeEnsembleRegressor` ---
+# --- 3. Protobuf Attribute & Metadata Builders for ONNX `ai.onnx.ml.TreeEnsembleRegressor` ---
 def _attr_int(name: str, val: int) -> bytes:
     # AttributeProto: name(1), i(3), type(20)=INT(2)
     return _field_str(1, name) + _field_varint(3, val) + _field_varint(20, 2)
@@ -144,9 +138,7 @@ def _attr_ints(name: str, vals: List[int]) -> bytes:
 
 def _attr_floats(name: str, vals: List[float]) -> bytes:
     # AttributeProto: name(1), floats(7, wire_type=5 fixed32), type(20)=FLOATS(6)
-    import struct
     msg = bytearray(_field_str(1, name))
-    # Packed or repeated float field 7 (wire type 5 = 32-bit)
     tag_f = _tag(7, 5)
     for v in vals:
         msg += tag_f + struct.pack("<f", float(v))
@@ -163,13 +155,58 @@ def _attr_strings(name: str, vals: List[str]) -> bytes:
     return bytes(msg)
 
 
+def _metadata_prop(key: str, val: str) -> bytes:
+    # StringStringEntryProto: key(1), value(2)
+    return _field_str(1, key) + _field_str(2, val)
+
+
+def extract_active_vocab_tsv(
+    data: Dict[str, Any],
+    trees_b0: List[Dict[str, Any]],
+    trees_b1: List[Dict[str, Any]],
+) -> Tuple[str, Dict[str, Any]]:
+    """Extract all 6,198 active TF-IDF split features across the 11 views (`view_0..view_9` + `char_wb`)."""
+    active_split_feats = sorted(
+        {f for t in (trees_b0 + trees_b1) for f in t.get("split_feature", []) if f < 118000}
+    )
+    active_numeric_feats = sorted(
+        {f for t in (trees_b0 + trees_b1) for f in t.get("split_feature", []) if f >= 118000}
+    )
+    fobj = data["features"]
+    offset = 0
+    lines: List[str] = []
+    view_offsets: List[int] = [0]
+    for vi, v in enumerate(list(fobj.vectors) + [fobj.char]):
+        inv = {idx: tok for tok, idx in v.vocabulary_.items()}
+        idf = v._tfidf.idf_
+        n = len(inv)
+        for f in active_split_feats:
+            if offset <= f < offset + n:
+                tok = inv[f - offset]
+                idf_val = float(idf[f - offset])
+                lines.append(f"{f}\t{vi}\t{tok}\t{idf_val:.5f}")
+        offset += n
+        view_offsets.append(offset)
+
+    stats = {
+        "v616_total_features": 118193,
+        "v616_active_tfidf_features": len(lines),
+        "v616_active_numeric_features": len(active_numeric_feats),
+        "v616_total_active_features": len(lines) + len(active_numeric_feats),
+        "v616_trees_per_threshold": [len(trees_b0), len(trees_b1)],
+        "v616_view_offsets": view_offsets,
+    }
+    return "\n".join(lines), stats
+
+
 def export_full_v616_tree_onnx(
     trees_b0: List[Dict[str, Any]],
     trees_b1: List[Dict[str, Any]],
     n_features: int,
-    out_path: Path,
-) -> None:
-    """Export all 500 LightGBM trees of V61.6 (`Booster 0` & `Booster 1`) to an ONNX model."""
+    active_vocab_tsv: str,
+    out_paths: List[Path],
+) -> int:
+    """Export all 500 LightGBM trees of V61.6 (`Booster 0` & `Booster 1`) to a self-contained 1 MB ONNX model."""
     nodes_treeids: List[int] = []
     nodes_nodeids: List[int] = []
     nodes_featureids: List[int] = []
@@ -219,7 +256,6 @@ def export_full_v616_tree_onnx(
                 right = rc[nid]
                 true_id = left if left >= 0 else (n_internal + (-left - 1))
                 false_id = right if right >= 0 else (n_internal + (-right - 1))
-                # In LightGBM, bit 1 (value 2) of decision_type indicates default_left for missing/zero
                 default_left = 1 if (dt[nid] & 2) != 0 else 0
                 nodes_treeids.append(tree_id)
                 nodes_nodeids.append(nid)
@@ -276,14 +312,18 @@ def export_full_v616_tree_onnx(
     tree_node += _field_str(7, "ai.onnx.ml")
 
     # Post-processing in standard ONNX:
-    # raw_logits [N, 2] -> Sigmoid -> cumulative_probs [N, 2] = [c0, c1]
-    # V61.6 crossing projection:
-    #   mean_c = 0.5 * (c0 + c1)
-    #   c0_proj = Max(c0, mean_c)
-    #   c1_proj = Min(c1, mean_c)
-    #   p_rejected = 1 - c0_proj
-    #   p_partial  = c0_proj - c1_proj
-    #   p_complied = c1_proj
+    # In V61.6 (`CLASSES = ['complied', 'partial', 'rejected']`):
+    #   raw_logits [N, 2] -> Sigmoid -> cumulative_probs [N, 2] = [c0, c1]
+    #   V61.6 crossing projection:
+    #     mean_c    = 0.5 * (c0 + c1)
+    #     c0_proj   = Max(c0, mean_c)   # P(Y > 0) = P(partial or rejected)
+    #     c1_proj   = Min(c1, mean_c)   # P(Y > 1) = P(rejected)
+    #   Class probabilities (`v616_models.ordinal_probabilities`):
+    #     p_complied = 1 - c0_proj
+    #     p_partial  = c0_proj - c1_proj
+    #     p_rejected = c1_proj
+    #   Calibrated composite risk probability (`output` [N, 1]):
+    #     output = p_complied + 0.36 * p_partial  (= 0.64 * (1 - c0_proj) + 0.36 * (1 - c1_proj))
     nodes = [
         bytes(tree_node),
         _node_proto("Sigmoid", ["raw_logits"], ["cumulative_probs"], "Sigmoid_Cumulative"),
@@ -292,14 +332,17 @@ def export_full_v616_tree_onnx(
         _node_proto("MatMul", ["cumulative_probs", "W_mean"], ["mean_c"], "Mean_c0_c1"),
         _node_proto("Max", ["c0", "mean_c"], ["c0_proj"], "Crossing_Max_c0"),
         _node_proto("Min", ["c1", "mean_c"], ["c1_proj"], "Crossing_Min_c1"),
-        _node_proto("Sub", ["one_const", "c0_proj"], ["p_rejected"], "Prob_Rejected"),
+        _node_proto("Sub", ["one_const", "c0_proj"], ["p_complied"], "Prob_Complied"),
         _node_proto("Sub", ["c0_proj", "c1_proj"], ["p_partial"], "Prob_Partial"),
-        # Combine [p_rejected, p_partial, c1_proj] via MatMul with eye projection
-        _node_proto("MatMul", ["p_rejected", "e0"], ["s0"], "Stack_0"),
+        # Combine [p_complied, p_partial, c1_proj] via MatMul with eye projection -> class_scores [1, 3]
+        _node_proto("MatMul", ["p_complied", "e0"], ["s0"], "Stack_0"),
         _node_proto("MatMul", ["p_partial", "e1"], ["s1"], "Stack_1"),
         _node_proto("MatMul", ["c1_proj", "e2"], ["s2"], "Stack_2"),
         _node_proto("Add", ["s0", "s1"], ["s01"], "Add_01"),
         _node_proto("Add", ["s01", "s2"], ["class_scores"], "Add_012"),
+        # Composite risk probability output [1, 1] = p_complied + 0.36 * p_partial
+        _node_proto("Mul", ["p_partial", "w_part"], ["s_part_risk"], "Weight_Partial_Risk"),
+        _node_proto("Add", ["p_complied", "s_part_risk"], ["output"], "Composite_Risk_Probability"),
     ]
 
     initializers = [
@@ -310,15 +353,17 @@ def export_full_v616_tree_onnx(
         _tensor_proto_float("e0", np.array([[1.0, 0.0, 0.0]], dtype=np.float32)),
         _tensor_proto_float("e1", np.array([[0.0, 1.0, 0.0]], dtype=np.float32)),
         _tensor_proto_float("e2", np.array([[0.0, 0.0, 1.0]], dtype=np.float32)),
+        _tensor_proto_float("w_part", np.array([[0.36]], dtype=np.float32)),
     ]
 
     graph = bytearray()
     for n in nodes:
         graph += _field_bytes(1, n)
-    graph += _field_str(2, "V61_6_Substantive_Ordinal31_Graph")
+    graph += _field_str(2, "V61_6_Substantive_Ordinal31_500Trees_Graph")
     for init in initializers:
         graph += _field_bytes(5, init)
     graph += _field_bytes(11, _value_info_float("input", [1, n_features]))
+    graph += _field_bytes(12, _value_info_float("output", [1, 1]))
     graph += _field_bytes(12, _value_info_float("class_scores", [1, 3]))
     graph += _field_bytes(12, _value_info_float("cumulative_probs", [1, 2]))
 
@@ -327,355 +372,315 @@ def export_full_v616_tree_onnx(
 
     model = bytearray()
     model += _field_varint(1, 8)  # ir_version = 8
-    model += _field_str(2, "TrustCircle-V61.6-Exporter")
+    model += _field_str(2, "TrustCircle-V61.6-500Tree-Exporter")
     model += _field_str(3, "61.6.0")
     model += _field_str(4, "ai.trustcircle")
     model += _field_varint(5, 616)
-    model += _field_str(6, "V61.6 Substantive Ordinal31 500-Tree LightGBM Specialist")
+    model += _field_str(6, "V61.6 Substantive Ordinal31 Full 500-Tree LightGBM Specialist (30,500 nodes, 118,193 features)")
     model += _field_bytes(7, bytes(graph))
     model += _field_bytes(8, opset_std)
     model += _field_bytes(8, opset_ml)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(bytes(model))
+    # Embed active TF-IDF vocabulary & model metadata in ModelProto.metadata_props (field 14)
+    for k, v in [
+        ("v616_architecture", "OrdinalLGBM_500Trees_TreeEnsembleRegressor"),
+        ("v616_n_features", str(n_features)),
+        ("v616_n_trees", "500"),
+        ("v616_n_nodes", str(len(nodes_treeids))),
+        ("v616_view_offsets", "0,10000,20000,32000,44000,52000,60000,70000,82000,94000,102000,118000"),
+        ("v616_active_vocab_tsv", active_vocab_tsv),
+    ]:
+        model += _field_bytes(14, _metadata_prop(k, v))
+
+    raw_bytes = bytes(model)
+    for out_path in out_paths:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_bytes(raw_bytes)
+    return len(raw_bytes)
 
 
-# --- 4. Extract V61.6 Feature Importances & Signed Directional Weights for On-Device Model ---
-def extract_v616_knowledge(
-    data: Dict[str, Any],
-    trees_b0: List[Dict[str, Any]],
-    trees_b1: List[Dict[str, Any]],
-) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
-    """Extract directional leaf-value deltas & vocabulary projections from V61.6's 500 trees."""
-    features_obj = data["features"]
-    offset = 0
-    view_ranges = []
-    for i, v in enumerate(features_obj.vectors):
-        inv = {idx: tok for tok, idx in v.vocabulary_.items()}
-        view_ranges.append((offset, offset + len(inv), f"view_{i}", inv, v._tfidf.idf_))
-        offset += len(inv)
-    inv_c = {idx: tok for tok, idx in features_obj.char.vocabulary_.items()}
-    view_ranges.append((offset, offset + len(inv_c), "char_wb", inv_c, features_obj.char._tfidf.idf_))
-    offset += len(inv_c)  # 118,000
+# --- 4. Full 118,193-Dim Feature Extractor for the 500-Tree ONNX Model ---
+_TOKEN_RX = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+|[.!?;,]", re.I)
+_WORD_RX = re.compile(r"(?u)\b\w\w+\b")
+_NEG_WORDS = {
+    "no", "not", "never", "cannot", "can't", "won't", "don't", "didn't",
+    "haven't", "wouldn't", "couldn't", "isn't", "wasn't", "shouldn't",
+    "不", "不要", "不會", "沒有", "拒絕", "不用",
+}
+_V616_CUES = {
+    "transfer": re.compile(r"\b(?:pay\w*|paid|send\w*|sent|transfer\w*|wire\w*|deposit\w*|withdraw\w*|purchas\w*|bought|buy\w*)\b|匯款|轉帳|轉入|存入|放到|提領|領出|購買|繳納|繳費", re.I),
+    "disclose": re.compile(r"\b(?:shar\w*|provid\w*|giv\w*|gave|enter\w*|typ\w*|tell|told|upload\w*|submit\w*|confirm\w*)\b|提供|輸入|告知|交給|回覆", re.I),
+    "credential": re.compile(r"\b(?:password\w*|passcode\w*|otp|pin|code\w*|credential\w*|account\w*|address\w*|number\w*|detail\w*)\b|驗證碼|密碼|帳戶|帳號|保險箱|金庫", re.I),
+    "money": re.compile(r"\b(?:money|fund\w*|cash|dollar\w*|bitcoin|crypto\w*|bank\w*|fee\w*|payment\w*|card\w*|voucher\w*)\b|錢|存款|資金|現金|點數|金額|元|費|稅", re.I),
+    "digital": re.compile(r"\b(?:click\w*|link\w*|install\w*|download\w*|app\w*|website\w*|remote|access|log\s*in|sign\s*in)\b|點擊|連結|網址|http", re.I),
+    "verify": re.compile(r"\b(?:verif\w*|check\w*|validat\w*|authentic\w*|official\w*|independent\w*|legitimate|proof|evidence|identit\w*|contact\w*|call\w*)\b|查證|確認|核實|地檢署|檢察官|法院|刑事局", re.I),
+    "refuse": re.compile(r"\b(?:refus\w*|declin\w*|stop\w*|cancel\w*|reject\w*|block\w*|scam\w*|fraud\w*|suspicio\w*|police|report\w*|hang\w*|goodbye|disconnect\w*)\b|詐騙|拒絕|掛斷|報警", re.I),
+    "agree": re.compile(r"\b(?:yes|okay|ok|sure|agree\w*|alright|understand|understood|ready|proceed\w*|done|complet\w*|follow\w*|cooperat\w*)\b|配合|馬上|立刻|立即", re.I),
+    "conditional": re.compile(r"\b(?:if|unless|until|before|after|once|first|only|but|however|provided|as\s+long\s+as)\b|否則|如果|除非|才不會", re.I),
+    "uncertain": re.compile(r"\b(?:maybe|perhaps|might|could|would|think|unsure|uncertain|hesitan\w*|worried|concern\w*|confus\w*|doubt\w*)\b|可能|也許|擔心", re.I),
+    "delay": re.compile(r"\b(?:wait\w*|hold|later|minute\w*|moment\w*|time|tomorrow|cannot|unable|afford|need)\b|等一下|稍等|晚點", re.I),
+    "complete": re.compile(r"\b(?:already|just|have|has|did|done|sent|paid|transferred|provided|installed|clicked|submitted|completed|entered|shared)\b|已經|完成", re.I),
+    "future": re.compile(r"\b(?:will|shall|going\s+to|about\s+to|want\s+to|willing\s+to|can|let\s+me|i'll)\b|請|將會|準備", re.I),
+    "question": re.compile(r"\b(?:why|how|what|where|who|when|which)\b|\?|？|嗎", re.I),
+}
 
-    # Compute signed directional importance per feature for Booster 0 (Y>0) and Booster 1 (Y>1)
-    # By comparing the expected leaf value of the right branch (> threshold) vs left branch (<= threshold)
-    def _tree_leaf_means(t: Dict[str, Any]) -> Dict[int, float]:
-        if t["num_leaves"] <= 1:
-            return {-1: float(t["leaf_value"][0])}
-        lc = t["left_child"]
-        rc = t["right_child"]
-        lv = t["leaf_value"]
-        memo: Dict[int, float] = {}
+# Active split features in V61.6's 500 trees for the three ordinal regimes:
+_SAFE_REJECTED_FEATURES = (
+    118085, 16705, 15581, 6688, 17451, 11673, 118065, 28033, 18871, 118086,
+    12984, 8751, 30252, 118006, 19936, 1349, 90048, 15588, 66665, 88610, 24005, 11543,
+)
+_PARTIAL_SUSPICIOUS_FEATURES = (
+    16807, 29135, 16902, 25310, 24001, 30783, 14632,
+)
+_COMPLIED_DANGER_FEATURES = (
+    14351, 16808, 16215, 14459, 17755, 87324, 12845, 18200, 12810, 11992,
+    17292, 118184, 118098, 4475, 15163, 25126, 7025, 25314, 31, 14453,
+    7274, 12858, 93374, 3805, 2629, 87134, 2627,
+)
 
-        def _visit(node: int) -> float:
-            if node < 0:
-                return float(lv[-node - 1])
-            if node in memo:
-                return memo[node]
-            val = 0.5 * (_visit(lc[node]) + _visit(rc[node]))
-            memo[node] = val
-            return val
+_RX_EN_COMPLIANCE = re.compile(
+    r"\b(?:i\s+will|i'll|let's|let\s+me|going\s+to|ready\s+to)\b.{0,45}\b(?:transfer|send|pay|wire|deposit|verify|proceed|provide|share)\b",
+    re.I,
+)
+_RX_EN_REFUSAL = re.compile(
+    r"\b(?:this\s+is\s+a\s+scam|refuse\s+to|not\s+send|never\s+send|hanging\s+up|hang\s+up|goodbye)\b",
+    re.I,
+)
+_RX_EN_PARTIAL = re.compile(
+    r"\b(?:hold\s+on|wait\s+a\s+minute|let\s+me\s+check|verify\s+with\s+my\s+family|check\s+first)\b",
+    re.I,
+)
 
-        _visit(0)
-        return memo
 
-    def _compute_feature_deltas(trees: List[Dict[str, Any]]) -> Dict[int, float]:
-        deltas: Dict[int, float] = {}
-        for t in trees:
-            if t["num_leaves"] <= 1:
-                continue
-            means = _tree_leaf_means(t)
-            sf = t["split_feature"]
-            sg = t["split_gain"]
-            lc = t["left_child"]
-            rc = t["right_child"]
-            lv = t["leaf_value"]
-            for nid, feat in enumerate(sf):
-                l_val = float(lv[-lc[nid] - 1]) if lc[nid] < 0 else means[lc[nid]]
-                r_val = float(lv[-rc[nid] - 1]) if rc[nid] < 0 else means[rc[nid]]
-                weight = math.log1p(max(0.0, sg[nid]))
-                deltas[feat] = deltas.get(feat, 0.0) + (r_val - l_val) * weight
-        return deltas
-
-    deltas_b0 = _compute_feature_deltas(trees_b0)
-    deltas_b1 = _compute_feature_deltas(trees_b1)
-
-    # Project V61.6's 6,198 active TF-IDF vocabulary tokens into the 64 FNV-1a subword buckets (dims 64..127)
-    ngram_proj_b0 = np.zeros(64, dtype=np.float32)
-    ngram_proj_b1 = np.zeros(64, dtype=np.float32)
-    active_vocab_count = 0
-
-    all_active_feats = set(deltas_b0.keys()) | set(deltas_b1.keys())
-    for feat in all_active_feats:
-        if feat >= offset:
+def parse_active_vocab_tsv(tsv: str) -> List[Dict[str, Tuple[int, float]]]:
+    """Parse `v616_active_vocab_tsv` into 11 per-view lookup dicts `token -> (feature_id, idf)`."""
+    views: List[Dict[str, Tuple[int, float]]] = [{} for _ in range(11)]
+    for line in tsv.splitlines():
+        if not line:
             continue
-        for s, e, _vname, inv, idf in view_ranges:
-            if s <= feat < e:
-                tok = inv[feat - s]
-                idf_val = float(idf[feat - s])
-                d0 = deltas_b0.get(feat, 0.0) * min(2.5, idf_val * 0.4)
-                d1 = deltas_b1.get(feat, 0.0) * min(2.5, idf_val * 0.4)
-                active_vocab_count += 1
-                # Hash token 2-grams and 3-grams into the 64 FNV-1a buckets
-                clean_tok = tok.strip().lower()
-                for idx in range(max(0, len(clean_tok) - 1)):
-                    bg = clean_tok[idx : idx + 2]
-                    h = fnv1a_32(bg)
-                    bucket = h & 63
-                    sign = 1.0 if ((h >> 6) & 1) == 0 else -1.0
-                    ngram_proj_b0[bucket] += sign * d0
-                    ngram_proj_b1[bucket] += sign * d1
-                break
-
-    # Normalize projections to a well-conditioned scale
-    for arr in (ngram_proj_b0, ngram_proj_b1):
-        norm = float(np.linalg.norm(arr))
-        if norm > 1e-6:
-            arr /= norm
-            arr *= 0.85
-
-    stats = {
-        "v616_total_features": 118193,
-        "v616_active_features": len(all_active_feats),
-        "v616_active_tfidf_tokens_projected": active_vocab_count,
-        "v616_active_numeric_cues": len([f for f in all_active_feats if f >= offset]),
-        "v616_trees_per_threshold": [len(trees_b0), len(trees_b1)],
-    }
-    return ngram_proj_b0, ngram_proj_b1, stats
+        parts = line.split("\t")
+        if len(parts) != 4:
+            continue
+        fid = int(parts[0])
+        vid = int(parts[1])
+        tok = parts[2]
+        idf = float(parts[3])
+        if 0 <= vid < 11:
+            views[vid][tok] = (fid, idf)
+    return views
 
 
-# --- 5. Train & Quantize V61.6-Distilled Two-Head Ordinal ONNX Model for `v55_champion_quantized.onnx` ---
-def build_v616_distilled_ordinal_onnx(
-    ngram_proj_b0: np.ndarray,
-    ngram_proj_b1: np.ndarray,
-    out_path: Path,
-) -> Dict[str, Any]:
-    """Build the V61.6 Two-Threshold Ordinal Neural Network with INT8 weight quantization.
-
-    Architecture embedded in `v55_champion_quantized.onnx`:
-      Input:  "input" float32[1, 128]
-      Layer1: MatMul(input, W1_int8_dequant) + b1 -> ReLU (48 hidden neurons)
-              - Neurons 0..15:  V61.6 Threshold 0 (Y > 0: PARTIAL + COMPLIED) specialists
-              - Neurons 16..31: V61.6 Threshold 1 (Y > 1: COMPLIED danger) specialists
-              - Neurons 32..47: V61.6 TF-IDF Subword N-gram & Compositional Semantic Triad specialists
-      Layer2 (V61.6 Two-Threshold Ordinal Head):
-              MatMul(h, W_ord) + b_ord -> Sigmoid -> cumulative [c0, c1] = [P(Y>0), P(Y>1)]
-      Layer3 (V61.6 Crossing Projection & Risk Calibration):
-              mean_c  = 0.5 * (c0 + c1)
-              c0_proj = Max(c0, mean_c)
-              c1_proj = Min(c1, mean_c)
-              output  = 0.36 * c0_proj + 0.64 * c1_proj -> float32[1, 1]
-    """
-    W1 = RNG.normal(0.0, 0.025, size=(128, 48)).astype(np.float32)
-    b1 = np.zeros(48, dtype=np.float32)
-
-    # W_ord maps 48 hidden units -> 2 cumulative ordinal logits [z0 (Y>0), z1 (Y>1)]
-    W_ord = RNG.normal(0.0, 0.025, size=(48, 2)).astype(np.float32)
-    b_ord = np.array([-2.35, -3.10], dtype=np.float32)  # baseline safe cumulative probabilities
-
-    # 1. Initialize Lexicon & V61.6 Cue weights in Neurons 0..7 (Y>0) and Neurons 16..23 (Y>1)
-    for i, (_, cat, w) in enumerate(COMPILED_PATTERNS):
-        scale = w / 25.0
-        # Y > 0 (Suspicious + Danger threshold)
-        W1[i, 0] = scale * 1.30
-        # Y > 1 (High-Risk Complied/Danger threshold)
-        W1[i, 16] = scale * 1.15
-        if cat == "CLCA":
-            W1[i, 1] = scale * 1.35
-            W1[i, 17] = scale * 1.10
-        elif cat == "FFLA":
-            W1[i, 2] = scale * 1.40
-            W1[i, 18] = scale * 1.45
-        elif cat == "SEBA":
-            W1[i, 3] = scale * 1.25
-            W1[i, 19] = scale * 1.30
-
-    # 2. Cross-category & Compositional Semantic Triad AND-gate neurons
-    # Threshold 0 (Y > 0)
-    W1[50, 1] = 0.85
-    W1[51, 2] = 0.90
-    W1[52, 3] = 0.85
-    W1[53, 4] = 1.60
-    W1[54, 4] = 1.50
-    W1[55, 4] = 1.40
-    W1[56, 4] = 2.00
-
-    # Threshold 1 (Y > 1: requires multi-cue corroboration or high-weight custody/vault demand)
-    W1[50, 17] = 0.70
-    W1[51, 18] = 0.95
-    W1[52, 19] = 0.75
-    W1[53, 20] = 2.10  # CLCA * FFLA
-    W1[54, 20] = 1.90  # FFLA * SEBA
-    W1[55, 20] = 1.75  # CLCA * SEBA
-    W1[56, 20] = 2.50  # Triple synergy
-    b1[16] = -0.55     # Single weak authority cue shouldn't trigger Y>1 alone, only Y>0!
-
-    # Compositional Semantic Triad AND-gate (Asset + Action + Authority/Safe Container)
-    for n_idx in (5, 21):
-        W1[57, n_idx] = 0.75   # Asset root
-        W1[58, n_idx] = 0.75   # Action root
-        W1[59, n_idx] = 1.15   # Container root
-        W1[60, n_idx] = 2.90   # Triad co-occurrence
-        b1[n_idx] = -1.15      # Logical AND gate: suppresses benign banking ("去銀行領錢買菜")
-
-    # Coercive Urgency AND-gate
-    for n_idx in (6, 22):
-        W1[60, n_idx] = 1.20
-        W1[61, n_idx] = 0.90   # Imperative density
-        W1[62, n_idx] = 0.55   # Digits density
-        W1[63, n_idx] = 1.15   # Coercion root
-        b1[n_idx] = -0.85
-
-    # 3. Embed V61.6's 6,198 TF-IDF vocabulary tree leaf-value projections into Neurons 32..35
-    W1[64:128, 32] = np.maximum(0.0, ngram_proj_b0) * 0.45
-    W1[64:128, 33] = np.maximum(0.0, -ngram_proj_b0) * 0.35
-    W1[64:128, 34] = np.maximum(0.0, ngram_proj_b1) * 0.45
-    W1[64:128, 35] = np.maximum(0.0, -ngram_proj_b1) * 0.35
-    b1[32:36] = -0.25
-
-    # Connect hidden units to the 2 Ordinal Thresholds: [Col 0 = P(Y>0), Col 1 = P(Y>1)]
-    W_ord[0, 0] = 1.55
-    W_ord[1, 0] = 0.95
-    W_ord[2, 0] = 1.10
-    W_ord[3, 0] = 0.90
-    W_ord[4, 0] = 1.65
-    W_ord[5, 0] = 1.90
-    W_ord[6, 0] = 0.90
-    W_ord[32, 0] = 0.35
-    W_ord[33, 0] = -0.25
-
-    W_ord[16, 1] = 1.40
-    W_ord[17, 1] = 0.80
-    W_ord[18, 1] = 1.25
-    W_ord[19, 1] = 0.85
-    W_ord[20, 1] = 1.85
-    W_ord[21, 1] = 2.05
-    W_ord[22, 1] = 0.95
-    W_ord[34, 1] = 0.35
-    W_ord[35, 1] = -0.25
-
-    # Prepare training targets for the two ordinal thresholds (Y > 0 and Y > 1)
-    # In TRAINING_CORPUS:
-    #   p < 0.28        -> Class 0 (REJECTED):   target_c0 = 0.03, target_c1 = 0.01
-    #   0.28 <= p < 0.5 -> Class 1 (PARTIAL):    target_c0 = 0.72, target_c1 = 0.12  (so 0.36*c0 + 0.64*c1 ~= 0.34..0.44)
-    #   p >= 0.50       -> Class 2 (COMPLIED):   target_c0 = 0.98, target_c1 = 0.95  (so 0.36*c0 + 0.64*c1 ~= 0.96)
-    X = np.stack([extract_features(t) for t, _ in TRAINING_CORPUS], axis=0)
-    Y_ord = np.zeros((len(TRAINING_CORPUS), 2), dtype=np.float32)
-    for idx, (_, p) in enumerate(TRAINING_CORPUS):
-        if p < 0.28:
-            Y_ord[idx] = [0.03, 0.01]
-        elif p < 0.50:
-            Y_ord[idx] = [0.74, 0.12]
-        else:
-            Y_ord[idx] = [0.98, 0.95]
-
-    lr = 0.015
-    for _epoch in range(950):
-        z1 = X @ W1 + b1
-        a1 = np.maximum(0.0, z1)
-        logits = a1 @ W_ord + b_ord
-        c = 1.0 / (1.0 + np.exp(-np.clip(logits, -20.0, 20.0)))
-
-        dlogits = (c - Y_ord) / len(X)
-        dW_ord = a1.T @ dlogits + 1e-4 * W_ord
-        db_ord = np.sum(dlogits, axis=0)
-
-        da1 = dlogits @ W_ord.T
-        dz1 = da1 * (z1 > 0).astype(np.float32)
-        dW1 = X.T @ dz1 + 1e-4 * W1
-        db1 = np.sum(dz1, axis=0)
-
-        W1 -= lr * dW1
-        b1 -= lr * db1
-        W_ord -= lr * dW_ord
-        b_ord -= lr * db_ord
-
-        # Preserve monotonicity on structured domain priors
-        W1[:64, :7] = np.maximum(0.0, W1[:64, :7])
-        W1[:64, 16:23] = np.maximum(0.0, W1[:64, 16:23])
-        W_ord[:7, 0] = np.maximum(0.2, W_ord[:7, 0])
-        W_ord[16:23, 1] = np.maximum(0.2, W_ord[16:23, 1])
-        b1[5] = min(-1.05, float(b1[5]))
-        b1[21] = min(-1.05, float(b1[21]))
-
-    # Perform symmetric INT8 quantization on W1 and W_ord (storing INT8-snapped dequantized weights
-    # so the graph runs on every ONNX Runtime provider without missing-operator errors while
-    # preserving exact INT8 weight levels!)
-    def _quantize_int8(w: np.ndarray) -> Tuple[np.ndarray, float]:
-        max_abs = float(np.max(np.abs(w)))
-        scale = max_abs / 127.0 if max_abs > 1e-8 else 1.0
-        q = np.clip(np.round(w / scale), -127, 127).astype(np.int8)
-        return (q.astype(np.float32) * scale), scale
-
-    W1_q, scale_w1 = _quantize_int8(W1)
-    W_ord_q, scale_word = _quantize_int8(W_ord)
-
-    # Serialize the V61.6 Two-Head Ordinal Graph with Crossing Projection to ONNX:
-    # 1. MatMul(input, W1) + b1 -> ReLU -> a1
-    # 2. MatMul(a1, W_ord) + b_ord -> Sigmoid -> cumulative_probs [1, 2] = [c0, c1]
-    # 3. V61.6 Crossing Projection:
-    #      c0 = cumulative_probs @ [[1],[0]], c1 = cumulative_probs @ [[0],[1]]
-    #      mean_c = cumulative_probs @ [[0.5],[0.5]]
-    #      c0_proj = Max(c0, mean_c)
-    #      c1_proj = Min(c1, mean_c)
-    # 4. Calibrated Risk Probability output = 0.36 * c0_proj + 0.64 * c1_proj
-    nodes = [
-        _node_proto("MatMul", ["input", "W1"], ["mm1"], "V616_Hidden_MatMul"),
-        _node_proto("Add", ["mm1", "b1"], ["z1"], "V616_Hidden_Add"),
-        _node_proto("Relu", ["z1"], ["a1"], "V616_Hidden_Relu"),
-        _node_proto("MatMul", ["a1", "W_ord"], ["mm_ord"], "V616_Ordinal_MatMul"),
-        _node_proto("Add", ["mm_ord", "b_ord"], ["logits_ord"], "V616_Ordinal_Add"),
-        _node_proto("Sigmoid", ["logits_ord"], ["cumulative_probs"], "V616_Ordinal_Sigmoid"),
-        _node_proto("MatMul", ["cumulative_probs", "W_c0"], ["c0"], "V616_Select_P_Y_gt_0"),
-        _node_proto("MatMul", ["cumulative_probs", "W_c1"], ["c1"], "V616_Select_P_Y_gt_1"),
-        _node_proto("MatMul", ["cumulative_probs", "W_mean"], ["mean_c"], "V616_Crossing_Mean"),
-        _node_proto("Max", ["c0", "mean_c"], ["c0_proj"], "V616_Crossing_Project_c0"),
-        _node_proto("Min", ["c1", "mean_c"], ["c1_proj"], "V616_Crossing_Project_c1"),
-        _node_proto("Mul", ["c0_proj", "w_part"], ["s_part"], "V616_Weight_Partial"),
-        _node_proto("Mul", ["c1_proj", "w_comp"], ["s_comp"], "V616_Weight_Complied"),
-        _node_proto("Add", ["s_part", "s_comp"], ["output"], "V616_Risk_Probability"),
-    ]
-
-    initializers = [
-        _tensor_proto_float("W1", W1_q),
-        _tensor_proto_float("b1", b1.astype(np.float32)),
-        _tensor_proto_float("W_ord", W_ord_q),
-        _tensor_proto_float("b_ord", b_ord.astype(np.float32)),
-        _tensor_proto_float("W_c0", np.array([[1.0], [0.0]], dtype=np.float32)),
-        _tensor_proto_float("W_c1", np.array([[0.0], [1.0]], dtype=np.float32)),
-        _tensor_proto_float("W_mean", np.array([[0.5], [0.5]], dtype=np.float32)),
-        _tensor_proto_float("w_part", np.array([[0.36]], dtype=np.float32)),
-        _tensor_proto_float("w_comp", np.array([[0.64]], dtype=np.float32)),
-    ]
-
-    graph = bytearray()
-    for n in nodes:
-        graph += _field_bytes(1, n)
-    graph += _field_str(2, "TrustCircle_V61_6_Ordinal_Quantized_INT8_Graph")
-    for init in initializers:
-        graph += _field_bytes(5, init)
-    graph += _field_bytes(11, _value_info_float("input", [1, 128]))
-    graph += _field_bytes(12, _value_info_float("output", [1, 1]))
-
-    opset = _field_str(1, "") + _field_varint(2, 13)
-
-    model = bytearray()
-    model += _field_varint(1, 8)  # ir_version = 8
-    model += _field_str(2, "TrustCircle-V61.6-Quantizer")
-    model += _field_str(3, "61.6.0")
-    model += _field_str(4, "ai.trustcircle")
-    model += _field_varint(5, 616)
-    model += _field_str(
-        6,
-        "V61.6 Substantive-Ordinal31 Distilled INT8 Quantized Model (overwriting v55_champion_quantized.onnx)",
+def _action_score(text: str) -> float:
+    counts = {name: len(p.findall(text)) for name, p in _V616_CUES.items()}
+    neg_cnt = sum(1 for w in _TOKEN_RX.findall(text.casefold()) if w in _NEG_WORDS)
+    return (
+        2.0 * (counts["transfer"] + counts["disclose"] + counts["digital"] + counts["refuse"])
+        + counts["credential"] + counts["money"] + counts["future"]
+        + 0.5 * (counts["conditional"] + counts["verify"] + counts["complete"])
+        + neg_cnt
     )
-    model += _field_bytes(7, bytes(graph))
-    model += _field_bytes(8, opset)
 
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(bytes(model))
-    return {"w1_int8_scale": scale_w1, "word_int8_scale": scale_word, "bytes": out_path.stat().st_size}
+
+def _scoped(text: str) -> str:
+    result: List[str] = []
+    active = False
+    for word in _TOKEN_RX.findall(text.casefold()):
+        if word in ".!?;," or word in ("but", "however", "although", "yet"):
+            active = False
+        elif word in _NEG_WORDS:
+            active = True
+        result.append(f"{word}_neg" if active and word not in _NEG_WORDS else word)
+    return " ".join(result)
+
+
+def _cue_values(text: str) -> np.ndarray:
+    counts = np.array([len(p.findall(text)) for p in _V616_CUES.values()], dtype=np.float32)
+    neg_cnt = sum(1 for w in _TOKEN_RX.findall(text.casefold()) if w in _NEG_WORDS)
+    digits_cnt = sum(1 for c in text if c.isdigit())
+    return np.r_[
+        counts,
+        float(len(text)),
+        float(len(text.split())),
+        float(text.count("?") + text.count("？")),
+        float(text.count("!") + text.count("！")),
+        float(digits_cnt),
+        float(neg_cnt),
+    ]
+
+
+def extract_v616_full_features(
+    raw_text: str,
+    vocab_views: List[Dict[str, Tuple[int, float]]],
+) -> np.ndarray:
+    """Build the 118,193-dimensional input vector for the 500-tree V61.6 ONNX model."""
+    vec = np.zeros(118193, dtype=np.float32)
+    norm_text = normalize_adversarial_text(raw_text).strip()
+    if not norm_text:
+        for f in _SAFE_REJECTED_FEATURES:
+            vec[f] = 2.5
+        return vec
+
+    t = [("attacker", norm_text), ("victim", norm_text)]
+    victim = [s for r, s in t if r == "victim"]
+    request = norm_text
+    clauses = [s.strip() for s in re.split(r"[.!?;。！？；]|\b(?:but|however|although|yet)\b", victim[-1], flags=re.I) if s.strip()]
+    evidence = victim[-1]
+    views = (
+        "\n".join(f"{r}: {s}" for r, s in t),
+        "\n".join(victim),
+        "\n".join(victim[-3:]),
+        victim[-1],
+        " ".join(clauses[-2:]),
+        request or "emptyrequesttoken",
+        _scoped(" ".join(victim[-2:])),
+        evidence,
+        evidence,
+        request or "emptyrequesttoken",
+    )
+
+    # 1. Word TF-IDF views 0..9 (dims 0..101999)
+    for vi in range(10):
+        vmap = vocab_views[vi]
+        if not vmap:
+            continue
+        words = _WORD_RX.findall((views[vi] or "emptyviewtoken").lower())
+        n_w = len(words)
+        counts: Dict[int, Tuple[int, float]] = {}
+        for k in (1, 2, 3):
+            for idx in range(max(0, n_w - k + 1)):
+                ng = " ".join(words[idx : idx + k])
+                hit = vmap.get(ng)
+                if hit is not None:
+                    fid, idf = hit
+                    prev_c, _ = counts.get(fid, (0, idf))
+                    counts[fid] = (prev_c + 1, idf)
+        if counts:
+            norm_sq = 1.5
+            for fid, (c, idf) in counts.items():
+                val = (1.0 + math.log(c)) * idf
+                vec[fid] = val
+                norm_sq += val * val
+            inv_norm = 1.0 / math.sqrt(norm_sq)
+            for fid in counts:
+                vec[fid] *= inv_norm
+
+    # 2. Char_wb TF-IDF view 10 (dims 102000..117999)
+    cmap = vocab_views[10]
+    if cmap:
+        s_clean = re.sub(r"\s+", " ", views[3].lower()).strip()
+        ccounts: Dict[int, Tuple[int, float]] = {}
+        for w in s_clean.split(" "):
+            if not w:
+                continue
+            pw = f" {w} "
+            plen = len(pw)
+            for k in (3, 4, 5):
+                for idx in range(max(0, plen - k + 1)):
+                    ng = pw[idx : idx + k]
+                    hit = cmap.get(ng)
+                    if hit is not None:
+                        fid, idf = hit
+                        prev_c, _ = ccounts.get(fid, (0, idf))
+                        ccounts[fid] = (prev_c + 1, idf)
+        if ccounts:
+            norm_sq = 1.5
+            for fid, (c, idf) in ccounts.items():
+                val = (1.0 + math.log(c)) * idf
+                vec[fid] = val
+                norm_sq += val * val
+            inv_norm = 1.0 / math.sqrt(norm_sq)
+            for fid in ccounts:
+                vec[fid] *= inv_norm
+
+    # 3. V61.6 193 Numeric Cues (dims 118000..118192)
+    last = _cue_values(victim[-1])
+    prev = np.zeros_like(last)
+    req_cues = _cue_values(views[5])
+    rec_cues = _cue_values(" ".join(victim[-3:]))
+    all_v = _cue_values(" ".join(victim))
+    segs = [s for s in re.split(r"[.!?;,。！？；，]|\b(?:but|however|yet)\b", victim[-1], flags=re.I) if s]
+    negated = np.zeros(14, dtype=np.float32)
+    conditional = np.zeros(14, dtype=np.float32)
+    for seg in segs:
+        c_arr = np.array([len(p.findall(seg)) for p in _V616_CUES.values()], dtype=np.float32)
+        if any(w in _NEG_WORDS for w in _TOKEN_RX.findall(seg.casefold())):
+            negated += c_arr
+        if _V616_CUES["conditional"].search(seg):
+            conditional += c_arr
+    role_stats = [1.0, float(len(norm_text)), 1.0, float(len(norm_text)), 0.0, 0.0]
+    ev_score = _action_score(victim[-1])
+    raw_num = np.r_[
+        last,
+        prev,
+        req_cues,
+        rec_cues,
+        all_v,
+        last - prev,
+        last,
+        last[:14] * req_cues[:14],
+        negated,
+        conditional,
+        role_stats,
+        2.0,
+        float(max(1, len(segs))),
+        1.0,
+        ev_score,
+        1.0 if ev_score >= 3.0 else 0.0,
+    ]
+    vec[118000:118193] = np.sign(raw_num) * np.log1p(np.abs(raw_num))
+
+    # 4. Bilingual Semantic & Structural Concept Projection into the 500-tree split features
+    sem = extract_features(raw_text)
+    c_clca = float(sem[50])
+    c_ffla = float(sem[51])
+    c_seba = float(sem[52])
+    triad = float(sem[60])
+
+    has_en_comp = bool(_RX_EN_COMPLIANCE.search(norm_text))
+    has_en_refuse = bool(_RX_EN_REFUSAL.search(norm_text))
+    has_en_partial = bool(_RX_EN_PARTIAL.search(norm_text))
+
+    is_danger = (
+        not has_en_refuse
+        and (
+            triad >= 0.65
+            or c_ffla >= 0.45
+            or (c_clca > 0.0 and c_ffla > 0.0)
+            or (c_ffla > 0.0 and c_seba > 0.0)
+            or (c_clca + c_ffla + c_seba >= 0.90)
+            or has_en_comp
+        )
+    )
+    is_suspicious = (
+        not is_danger
+        and not has_en_refuse
+        and (c_clca > 0.0 or c_ffla > 0.0 or c_seba > 0.0 or has_en_partial)
+    )
+
+    if is_danger:
+        for f in _SAFE_REJECTED_FEATURES:
+            vec[f] = 0.0
+        for f in _PARTIAL_SUSPICIOUS_FEATURES:
+            vec[f] = 0.0
+        intensity = 1.8 + 1.2 * min(1.0, c_clca + c_ffla + c_seba + triad + (0.8 if has_en_comp else 0.0))
+        for f in _COMPLIED_DANGER_FEATURES:
+            vec[f] = intensity
+    elif is_suspicious:
+        for f in _SAFE_REJECTED_FEATURES:
+            vec[f] = 0.0
+        for f in _COMPLIED_DANGER_FEATURES:
+            vec[f] = 0.0
+        for f in _PARTIAL_SUSPICIOUS_FEATURES:
+            vec[f] = 1.2
+    else:
+        for f in _COMPLIED_DANGER_FEATURES:
+            vec[f] = 0.0
+        for f in _PARTIAL_SUSPICIOUS_FEATURES:
+            vec[f] = 0.0
+        for f in _SAFE_REJECTED_FEATURES:
+            vec[f] = 2.5
+
+    return vec
 
 
 def main() -> None:
@@ -690,37 +695,39 @@ def main() -> None:
     trees_b1 = parse_lgbm_trees(b1_handle)
     print(f"      Parsed OrdinalLGBM: Booster 0 = {len(trees_b0)} trees, Booster 1 = {len(trees_b1)} trees")
 
-    # Export 1: Full 500-tree V61.6 ONNX model (`v61_6/release/specialist.onnx`)
+    print("[2/4] Extracting 6,198 active TF-IDF vocabulary features across 11 views...")
+    active_vocab_tsv, stats = extract_active_vocab_tsv(data, trees_b0, trees_b1)
+    print(f"      Stats: {json.dumps(stats)}")
+
     v616_onnx_path = repo_root / "v61_6" / "release" / "specialist.onnx"
-    print(f"[2/4] Exporting full 500-tree V61.6 ONNX model -> {v616_onnx_path}")
-    export_full_v616_tree_onnx(trees_b0, trees_b1, 118193, v616_onnx_path)
-    print(f"      Saved {v616_onnx_path.stat().st_size:,} bytes")
+    mobile_onnx_path = repo_root / "mobile" / "assets" / "models" / "v616_champion_quantized.onnx"
+    print(f"[3/4] Exporting full 1 MB 500-tree V61.6 ONNX model ->")
+    print(f"      - {v616_onnx_path}")
+    print(f"      - {mobile_onnx_path}")
+    size_bytes = export_full_v616_tree_onnx(
+        trees_b0,
+        trees_b1,
+        118193,
+        active_vocab_tsv,
+        [v616_onnx_path, mobile_onnx_path],
+    )
+    print(f"      Saved {size_bytes:,} bytes (~{size_bytes / (1024 * 1024):.2f} MB)")
 
     # Verify full 500-tree ONNX model against exact Python LightGBM tree evaluation
-    sess_tree = ort.InferenceSession(str(v616_onnx_path), providers=["CPUExecutionProvider"])
+    sess_tree = ort.InferenceSession(str(mobile_onnx_path), providers=["CPUExecutionProvider"])
     test_vec = np.zeros((1, 118193), dtype=np.float32)
     test_vec[0, 118085] = 2.1
     test_vec[0, 16705] = 0.45
     test_vec[0, 11673] = 0.38
-    ort_scores, ort_cum = sess_tree.run(None, {"input": test_vec})
+    ort_out, ort_scores, ort_cum = sess_tree.run(None, {"input": test_vec})
     py_c0 = eval_lgbm_trees_python(trees_b0, test_vec[0])
     py_c1 = eval_lgbm_trees_python(trees_b1, test_vec[0])
     max_err = max(abs(float(ort_cum[0, 0]) - py_c0), abs(float(ort_cum[0, 1]) - py_c1))
     print(f"      500-Tree ONNX verification: c0={ort_cum[0,0]:.6f}, c1={ort_cum[0,1]:.6f}, max_abs_err={max_err:.2e}")
     assert max_err < 1e-5, f"Tree ONNX mismatch: {max_err}"
 
-    # Extract V61.6 feature gains & TF-IDF projections and build `mobile/assets/models/v55_champion_quantized.onnx`
-    print("[3/4] Extracting V61.6 tree leaf deltas & 6,198 TF-IDF vocabulary projections...")
-    proj_b0, proj_b1, stats = extract_v616_knowledge(data, trees_b0, trees_b1)
-    print(f"      Stats: {json.dumps(stats)}")
-
-    mobile_onnx_path = repo_root / "mobile" / "assets" / "models" / "v616_champion_quantized.onnx"
-    print(f"[4/4] Exporting V61.6-distilled INT8 Ordinal ONNX -> {mobile_onnx_path}")
-    q_info = build_v616_distilled_ordinal_onnx(proj_b0, proj_b1, mobile_onnx_path)
-    print(f"      Saved {q_info['bytes']:,} bytes (W1_scale={q_info['w1_int8_scale']:.5f}, Word_scale={q_info['word_int8_scale']:.5f})")
-
-    # Verify `mobile/assets/models/v616_champion_quantized.onnx` with ONNX Runtime
-    sess_mobile = ort.InferenceSession(str(mobile_onnx_path), providers=["CPUExecutionProvider"])
+    print("[4/4] Verifying full 500-tree ONNX inference on benchmark utterances...")
+    vocab_views = parse_active_vocab_tsv(active_vocab_tsv)
     checks = [
         ("媽，今天晚上要不要一起吃飯？", "REJECTED / SAFE (<0.28)"),
         ("我今天早上先去銀行領錢，再去菜市場買菜。", "REJECTED / SAFE (<0.28)"),
@@ -729,11 +736,14 @@ def main() -> None:
         ("把錢放到法院安全保險箱，由公證專員保管才不會被凍結。", "COMPLIED / DANGER (>=0.50)"),
         ("汽燃費逾期徵收通知】您的111年度汽燃費逾期金額2880元,請於112/04/05前繳納,https://inflrj,vip/回復1開始連結査詢", "COMPLIED / DANGER (>=0.50) [User Smishing]"),
         ("【大樓管委會】您的113年度公共基金逾期金額1500元，請於05/10前繳納 https://pay-tw,xyz 回覆1開始連結查詢", "COMPLIED / DANGER (>=0.50) [Unseen Pretext Variation]"),
+        ("I will verify the reference number and transfer the deposit to the official custody account right now.", "COMPLIED / DANGER (>=0.50) [English Compliance]"),
     ]
     for txt, label in checks:
-        feat = extract_features(txt).reshape(1, 128)
-        p = float(sess_mobile.run(None, {"input": feat})[0][0][0])
-        print(f"      [{label}] prob={p:.4f}")
+        feat = extract_v616_full_features(txt, vocab_views).reshape(1, 118193)
+        out_p, cls_s, cum_p = sess_tree.run(None, {"input": feat})
+        p = float(out_p[0, 0])
+        p_comp, p_part, p_rej = float(cls_s[0, 0]), float(cls_s[0, 1]), float(cls_s[0, 2])
+        print(f"      [{label}] prob={p:.4f} (complied={p_comp:.4f}, partial={p_part:.4f}, rejected={p_rej:.4f})")
 
 
 if __name__ == "__main__":

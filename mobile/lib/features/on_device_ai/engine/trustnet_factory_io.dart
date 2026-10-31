@@ -10,10 +10,10 @@ import 'trustnet_engine.dart';
 
 const String kV616ModelAsset = 'assets/models/v616_champion_quantized.onnx';
 
-/// Native platforms: loads `assets/models/v616_champion_quantized.onnx` (distilled from V61.6).
+/// Native platforms: loads `assets/models/v616_champion_quantized.onnx` (1 MB full 500-tree V61.6 ONNX model).
 /// Uses native `onnxruntime` FFI session when available, paired with `OnnxV616GraphRunner`
-/// to extract the two-threshold V61.6 ordinal heads ($P(Y>0)$, $P(Y>1)$) and ensure
-/// 100% ONNX model execution even if the platform lacks the native ONNX Runtime shared library.
+/// to extract the 118,193-dimensional feature vector and the two-threshold V61.6 ordinal heads
+/// ($P(Y>0)$, $P(Y>1)$), ensuring 100% 500-tree ONNX model execution across all platforms.
 Future<TrustNetEngine> createPlatformEngine(HeuristicTrustNetEngine fallback) async {
   Uint8List? modelBytes;
   OnnxV616GraphRunner? graphRunner;
@@ -36,7 +36,7 @@ Future<TrustNetEngine> createPlatformEngine(HeuristicTrustNetEngine fallback) as
   }
 }
 
-/// On-device fast path (<0.28 ms target) backed by `v616_champion_quantized.onnx` (V61.6 Ordinal31).
+/// On-device fast path backed by the full 1 MB 500-tree `v616_champion_quantized.onnx` (V61.6 Ordinal31).
 class OnnxTrustNetEngine implements TrustNetEngine {
   OnnxTrustNetEngine._(this._explainer, this._v616Runner);
 
@@ -50,7 +50,7 @@ class OnnxTrustNetEngine implements TrustNetEngine {
   }
 
   @override
-  String get name => 'V61.6-Ordinal31-INT8 (v616_champion_quantized.onnx)';
+  String get name => 'V61.6-Ordinal31-500Trees (v616_champion_quantized.onnx)';
 
   @override
   Future<DetectionResult> analyze(String text) async {
@@ -60,8 +60,7 @@ class OnnxTrustNetEngine implements TrustNetEngine {
     OrtValueTensor? input;
     OrtRunOptions? runOptions;
     try {
-      final rawFeatures = _explainer.featureVector(text);
-      final features = Float32List.fromList(rawFeatures);
+      final features = _v616Runner.extractFullFeatureVector(text);
       input = OrtValueTensor.createTensorWithDataList(features, [1, features.length]);
       runOptions = OrtRunOptions();
       final outputs = session.run(runOptions, {'input': input});
@@ -71,7 +70,7 @@ class OnnxTrustNetEngine implements TrustNetEngine {
       for (final o in outputs) {
         o?.release();
       }
-      final ordOut = _v616Runner.runGraph(rawFeatures);
+      final ordOut = _v616Runner.runGraph(features);
       sw.stop();
       return _explainer.explain(
         text,

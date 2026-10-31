@@ -35,7 +35,7 @@ def test_custody_scam_is_danger():
     assert res.risk_score >= 60.0
     assert res.risk_level == "HIGH_RISK_DANGER"
     assert res.disposition == "COMPLIED"
-    assert res.engine == "V61.6-Ordinal31-INT8 (v616_champion_quantized.onnx)"
+    assert res.engine == "V61.6-Ordinal31-500Trees (v616_champion_quantized.onnx)"
     assert res.model_probability is not None and res.model_probability >= 0.50
 
 

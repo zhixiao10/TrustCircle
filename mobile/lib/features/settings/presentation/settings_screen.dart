@@ -19,7 +19,6 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late final TextEditingController _url = TextEditingController(text: ref.read(settingsProvider).backendUrl);
-  String _modelMsg = '';
   bool? _serverOk;
   bool _overlayGranted = false;
 
@@ -113,6 +112,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(s.t('settings.model.version'), style: const TextStyle(fontWeight: FontWeight.w700)),
+                if (engine.value != null)
+                  Text(engine.value!.name, style: const TextStyle(color: TC.textLow, fontSize: 12)),
               ]),
             ),
           ]),

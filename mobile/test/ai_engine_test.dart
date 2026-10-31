@@ -9,20 +9,36 @@ import 'package:trustcircle/features/xai_drawer/models/local_forensics.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('V61.6 ONNX Model (assets/models/v616_champion_quantized.onnx) Execution', () {
+  group('V61.6 Full 1 MB 500-Tree ONNX Model (assets/models/v616_champion_quantized.onnx) Execution', () {
     final heuristic = HeuristicTrustNetEngine();
 
-    test('parses v616_champion_quantized.onnx protobuf tensors and runs V61.6 Two-Threshold Ordinal inference', () async {
+    test('parses 1 MB 500-tree TreeEnsembleRegressor ONNX model (30,500 nodes, 118,193 features) and runs inference', () async {
       final onnxFile = File('assets/models/v616_champion_quantized.onnx');
       expect(onnxFile.existsSync(), isTrue, reason: 'v616_champion_quantized.onnx must exist');
       final bytes = onnxFile.readAsBytesSync();
+      expect(bytes.length, greaterThan(1000000), reason: 'Must be the full ~1.12 MB 500-tree ONNX model');
+
       final onnxRunner = OnnxV616GraphRunner.fromBytes(bytes, heuristic);
+      expect(onnxRunner.numTrees, equals(500));
+      expect(onnxRunner.numNodes, equals(30500));
+      expect(onnxRunner.numLeaves, equals(15500));
+      expect(onnxRunner.numFeatures, equals(118193));
+      expect(onnxRunner.activeVocabCount, equals(6198));
+
+      // Verify exact 500-tree evaluation on a synthetic 118,193-dim vector against Python onnxruntime reference
+      final rawVec = List<double>.filled(118193, 0.0);
+      rawVec[118085] = 2.1;
+      rawVec[16705] = 0.45;
+      rawVec[11673] = 0.38;
+      final treeOut = onnxRunner.runGraph(rawVec);
+      expect(treeOut.c0Proj, closeTo(0.992560, 1e-5));
+      expect(treeOut.c1Proj, closeTo(0.818030, 1e-5));
 
       // 1. NHI Phishing SMS sample in _ScanCard ("試試範例")
       final r1 = await onnxRunner.analyze(
         '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。',
       );
-      expect(r1.engine, contains('v616_champion_quantized.onnx'));
+      expect(r1.engine, contains('500Trees (v616_champion_quantized.onnx)'));
       expect(r1.score, greaterThanOrEqualTo(60.0));
       expect(r1.pPartialOrComplied, isNotNull);
       expect(r1.pComplied, isNotNull);
@@ -58,7 +74,12 @@ void main() {
       expect(rSmishVar.score, greaterThanOrEqualTo(90.0));
       expect(rSmishVar.disposition, equals('COMPLIED'));
 
-      // 6. Benign everyday message
+      // 6. Suspicious / Partial single-cue authority claim
+      final rPart = await onnxRunner.analyze('我是地檢署人員，有一件案子需要你配合。');
+      expect(rPart.score, inInclusiveRange(30.0, 59.9));
+      expect(rPart.disposition, equals('PARTIAL'));
+
+      // 7. Benign everyday message
       final rSafe = await onnxRunner.analyze('媽，我今晚七點半回家吃飯，不用幫我留湯喔。');
       expect(rSafe.score, lessThan(30.0));
       expect(rSafe.disposition, equals('REJECTED'));

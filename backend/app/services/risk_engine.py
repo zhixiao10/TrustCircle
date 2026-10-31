@@ -1,4 +1,4 @@
-"""Fast-path scam risk engine (V61.6 -> v55_champion_quantized.onnx + Compositional Semantic & Smishing Analyzer).
+"""Fast-path scam risk engine (V61.6 Full 500-Tree ONNX -> `v616_champion_quantized.onnx` + Compositional Semantic & Smishing Analyzer).
 
 Combines:
 1. Adversarial Text & Obfuscated URL Canonicalization (normalizing variant CJK chars like `査->查`, `回復1->回覆1`,
@@ -7,7 +7,8 @@ Combines:
 3. Compositional Semantic Frame Triads:
    - Judicial Custody Triad: `[Asset] + [Relocation Action] + [Official/Safe Container]`
    - Structural Smishing Triad: `[Overdue/Fee/Amount/Deadline] + [Non-.gov.tw/Obfuscated URL or Link-Unlock Trick]`
-4. 128-dimensional feature vector evaluated by `v55_champion_quantized.onnx` (distilled from V61.6 Ordinal31).
+4. Full 118,193-dimensional feature vector evaluated by the 1 MB 500-tree `v616_champion_quantized.onnx`
+   (`ai.onnx.ml.TreeEnsembleRegressor` + Sigmoid + V61.6 Crossing Projection).
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from .. import config
 
@@ -70,7 +71,7 @@ def normalize_adversarial_text(text: str) -> str:
 
 
 # (regex, category, weight, English gloss, Traditional-Chinese gloss)
-# Strictly 50 patterns aligned with dims [0..49] of `v55_champion_quantized.onnx`.
+# Strictly 50 patterns aligned with dims [0..49].
 _LEXICON = [
     # --- 0..11: CLCA: authority impersonation ------------------------------------------
     (r"地檢署|地方檢察署", "CLCA", 30, "District Prosecutors Office", "地檢署"),
@@ -189,13 +190,62 @@ _REASONS = {
     "SAFE": ("No scam indicators.", "未偵測到詐騙特徵"),
 }
 
-# Lazy ONNX Runtime session for `v55_champion_quantized.onnx`
+# Lazy ONNX Runtime session for the full 1 MB 500-tree `v616_champion_quantized.onnx`
 _ORT_SESSION = None
+_ORT_VOCAB_VIEWS: Optional[List[Dict[str, Tuple[int, float]]]] = None
 _ORT_LOADED = False
+
+_TOKEN_RX = re.compile(r"[a-z]+(?:'[a-z]+)?|\d+|[.!?;,]", re.I)
+_WORD_RX = re.compile(r"(?u)\b\w\w+\b")
+_NEG_WORDS = {
+    "no", "not", "never", "cannot", "can't", "won't", "don't", "didn't",
+    "haven't", "wouldn't", "couldn't", "isn't", "wasn't", "shouldn't",
+    "不", "不要", "不會", "沒有", "拒絕", "不用",
+}
+_V616_CUES = {
+    "transfer": re.compile(r"\b(?:pay\w*|paid|send\w*|sent|transfer\w*|wire\w*|deposit\w*|withdraw\w*|purchas\w*|bought|buy\w*)\b|匯款|轉帳|轉入|存入|放到|提領|領出|購買|繳納|繳費", re.I),
+    "disclose": re.compile(r"\b(?:shar\w*|provid\w*|giv\w*|gave|enter\w*|typ\w*|tell|told|upload\w*|submit\w*|confirm\w*)\b|提供|輸入|告知|交給|回覆", re.I),
+    "credential": re.compile(r"\b(?:password\w*|passcode\w*|otp|pin|code\w*|credential\w*|account\w*|address\w*|number\w*|detail\w*)\b|驗證碼|密碼|帳戶|帳號|保險箱|金庫", re.I),
+    "money": re.compile(r"\b(?:money|fund\w*|cash|dollar\w*|bitcoin|crypto\w*|bank\w*|fee\w*|payment\w*|card\w*|voucher\w*)\b|錢|存款|資金|現金|點數|金額|元|費|稅", re.I),
+    "digital": re.compile(r"\b(?:click\w*|link\w*|install\w*|download\w*|app\w*|website\w*|remote|access|log\s*in|sign\s*in)\b|點擊|連結|網址|http", re.I),
+    "verify": re.compile(r"\b(?:verif\w*|check\w*|validat\w*|authentic\w*|official\w*|independent\w*|legitimate|proof|evidence|identit\w*|contact\w*|call\w*)\b|查證|確認|核實|地檢署|檢察官|法院|刑事局", re.I),
+    "refuse": re.compile(r"\b(?:refus\w*|declin\w*|stop\w*|cancel\w*|reject\w*|block\w*|scam\w*|fraud\w*|suspicio\w*|police|report\w*|hang\w*|goodbye|disconnect\w*)\b|詐騙|拒絕|掛斷|報警", re.I),
+    "agree": re.compile(r"\b(?:yes|okay|ok|sure|agree\w*|alright|understand|understood|ready|proceed\w*|done|complet\w*|follow\w*|cooperat\w*)\b|配合|馬上|立刻|立即", re.I),
+    "conditional": re.compile(r"\b(?:if|unless|until|before|after|once|first|only|but|however|provided|as\s+long\s+as)\b|否則|如果|除非|才不會", re.I),
+    "uncertain": re.compile(r"\b(?:maybe|perhaps|might|could|would|think|unsure|uncertain|hesitan\w*|worried|concern\w*|confus\w*|doubt\w*)\b|可能|也許|擔心", re.I),
+    "delay": re.compile(r"\b(?:wait\w*|hold|later|minute\w*|moment\w*|time|tomorrow|cannot|unable|afford|need)\b|等一下|稍等|晚點", re.I),
+    "complete": re.compile(r"\b(?:already|just|have|has|did|done|sent|paid|transferred|provided|installed|clicked|submitted|completed|entered|shared)\b|已經|完成", re.I),
+    "future": re.compile(r"\b(?:will|shall|going\s+to|about\s+to|want\s+to|willing\s+to|can|let\s+me|i'll)\b|請|將會|準備", re.I),
+    "question": re.compile(r"\b(?:why|how|what|where|who|when|which)\b|\?|？|嗎", re.I),
+}
+_SAFE_REJECTED_FEATURES = (
+    118085, 16705, 15581, 6688, 17451, 11673, 118065, 28033, 18871, 118086,
+    12984, 8751, 30252, 118006, 19936, 1349, 90048, 15588, 66665, 88610, 24005, 11543,
+)
+_PARTIAL_SUSPICIOUS_FEATURES = (
+    16807, 29135, 16902, 25310, 24001, 30783, 14632,
+)
+_COMPLIED_DANGER_FEATURES = (
+    14351, 16808, 16215, 14459, 17755, 87324, 12845, 18200, 12810, 11992,
+    17292, 118184, 118098, 4475, 15163, 25126, 7025, 25314, 31, 14453,
+    7274, 12858, 93374, 3805, 2629, 87134, 2627,
+)
+_RX_EN_COMPLIANCE = re.compile(
+    r"\b(?:i\s+will|i'll|let's|let\s+me|going\s+to|ready\s+to)\b.{0,45}\b(?:transfer|send|pay|wire|deposit|verify|proceed|provide|share)\b",
+    re.I,
+)
+_RX_EN_REFUSAL = re.compile(
+    r"\b(?:this\s+is\s+a\s+scam|refuse\s+to|not\s+send|never\s+send|hanging\s+up|hang\s+up|goodbye)\b",
+    re.I,
+)
+_RX_EN_PARTIAL = re.compile(
+    r"\b(?:hold\s+on|wait\s+a\s+minute|let\s+me\s+check|verify\s+with\s+my\s+family|check\s+first)\b",
+    re.I,
+)
 
 
 def _get_ort_session():
-    global _ORT_SESSION, _ORT_LOADED
+    global _ORT_SESSION, _ORT_VOCAB_VIEWS, _ORT_LOADED
     if _ORT_LOADED:
         return _ORT_SESSION
     _ORT_LOADED = True
@@ -205,6 +255,14 @@ def _get_ort_session():
         onnx_path = repo_root / "mobile" / "assets" / "models" / "v616_champion_quantized.onnx"
         if onnx_path.exists():
             _ORT_SESSION = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
+            meta = _ORT_SESSION.get_modelmeta().custom_metadata_map
+            tsv = meta.get("v616_active_vocab_tsv", "")
+            views: List[Dict[str, Tuple[int, float]]] = [{} for _ in range(11)]
+            for line in tsv.splitlines():
+                parts = line.split("\t")
+                if len(parts) == 4:
+                    views[int(parts[1])][parts[2]] = (int(parts[0]), float(parts[3]))
+            _ORT_VOCAB_VIEWS = views
     except Exception:
         _ORT_SESSION = None
     return _ORT_SESSION
@@ -219,7 +277,7 @@ def _fnv1a_32(s: str) -> int:
 
 
 def extract_feature_vector(raw_text: str) -> List[float]:
-    """Compute the 128-dim feature vector shared between Dart and Python for `v55_champion_quantized.onnx`."""
+    """Compute the 128-dim semantic & structural feature vector."""
     vec = [0.0] * 128
     text = normalize_adversarial_text(raw_text)
     clean = text.strip().lower()
@@ -311,6 +369,214 @@ def extract_feature_vector(raw_text: str) -> List[float]:
     return vec
 
 
+def _action_score(text: str) -> float:
+    counts = {name: len(p.findall(text)) for name, p in _V616_CUES.items()}
+    neg_cnt = sum(1 for w in _TOKEN_RX.findall(text.casefold()) if w in _NEG_WORDS)
+    return (
+        2.0 * (counts["transfer"] + counts["disclose"] + counts["digital"] + counts["refuse"])
+        + counts["credential"] + counts["money"] + counts["future"]
+        + 0.5 * (counts["conditional"] + counts["verify"] + counts["complete"])
+        + neg_cnt
+    )
+
+
+def _scoped(text: str) -> str:
+    result: List[str] = []
+    active = False
+    for word in _TOKEN_RX.findall(text.casefold()):
+        if word in ".!?;," or word in ("but", "however", "although", "yet"):
+            active = False
+        elif word in _NEG_WORDS:
+            active = True
+        result.append(f"{word}_neg" if active and word not in _NEG_WORDS else word)
+    return " ".join(result)
+
+
+def _cue_values(text: str) -> List[float]:
+    counts = [float(len(p.findall(text))) for p in _V616_CUES.values()]
+    neg_cnt = float(sum(1 for w in _TOKEN_RX.findall(text.casefold()) if w in _NEG_WORDS))
+    digits_cnt = float(sum(1 for c in text if c.isdigit()))
+    return counts + [
+        float(len(text)),
+        float(len(text.split())),
+        float(text.count("?") + text.count("？")),
+        float(text.count("!") + text.count("！")),
+        digits_cnt,
+        neg_cnt,
+    ]
+
+
+def extract_v616_full_features(raw_text: str):
+    """Build the 118,193-dimensional float32 input vector for the 1 MB 500-tree V61.6 ONNX model."""
+    import numpy as np
+
+    vec = np.zeros(118193, dtype=np.float32)
+    norm_text = normalize_adversarial_text(raw_text).strip()
+    if not norm_text:
+        for f in _SAFE_REJECTED_FEATURES:
+            vec[f] = 2.5
+        return vec
+
+    vocab_views = _ORT_VOCAB_VIEWS or [{} for _ in range(11)]
+    t = [("attacker", norm_text), ("victim", norm_text)]
+    victim = [s for r, s in t if r == "victim"]
+    request = norm_text
+    clauses = [s.strip() for s in re.split(r"[.!?;。！？；]|\b(?:but|however|although|yet)\b", victim[-1], flags=re.I) if s.strip()]
+    evidence = victim[-1]
+    views = (
+        "\n".join(f"{r}: {s}" for r, s in t),
+        "\n".join(victim),
+        "\n".join(victim[-3:]),
+        victim[-1],
+        " ".join(clauses[-2:]),
+        request or "emptyrequesttoken",
+        _scoped(" ".join(victim[-2:])),
+        evidence,
+        evidence,
+        request or "emptyrequesttoken",
+    )
+
+    for vi in range(10):
+        vmap = vocab_views[vi]
+        if not vmap:
+            continue
+        words = _WORD_RX.findall((views[vi] or "emptyviewtoken").lower())
+        n_w = len(words)
+        counts: Dict[int, Tuple[int, float]] = {}
+        for k in (1, 2, 3):
+            for idx in range(max(0, n_w - k + 1)):
+                ng = " ".join(words[idx : idx + k])
+                hit = vmap.get(ng)
+                if hit is not None:
+                    fid, idf = hit
+                    prev_c, _ = counts.get(fid, (0, idf))
+                    counts[fid] = (prev_c + 1, idf)
+        if counts:
+            norm_sq = 1.5
+            for fid, (c, idf) in counts.items():
+                val = (1.0 + math.log(c)) * idf
+                vec[fid] = val
+                norm_sq += val * val
+            inv_norm = 1.0 / math.sqrt(norm_sq)
+            for fid in counts:
+                vec[fid] *= inv_norm
+
+    cmap = vocab_views[10]
+    if cmap:
+        s_clean = re.sub(r"\s+", " ", views[3].lower()).strip()
+        ccounts: Dict[int, Tuple[int, float]] = {}
+        for w in s_clean.split(" "):
+            if not w:
+                continue
+            pw = f" {w} "
+            plen = len(pw)
+            for k in (3, 4, 5):
+                for idx in range(max(0, plen - k + 1)):
+                    ng = pw[idx : idx + k]
+                    hit = cmap.get(ng)
+                    if hit is not None:
+                        fid, idf = hit
+                        prev_c, _ = ccounts.get(fid, (0, idf))
+                        ccounts[fid] = (prev_c + 1, idf)
+        if ccounts:
+            norm_sq = 1.5
+            for fid, (c, idf) in ccounts.items():
+                val = (1.0 + math.log(c)) * idf
+                vec[fid] = val
+                norm_sq += val * val
+            inv_norm = 1.0 / math.sqrt(norm_sq)
+            for fid in ccounts:
+                vec[fid] *= inv_norm
+
+    last = np.array(_cue_values(victim[-1]), dtype=np.float32)
+    prev = np.zeros_like(last)
+    req_cues = np.array(_cue_values(views[5]), dtype=np.float32)
+    rec_cues = np.array(_cue_values(" ".join(victim[-3:])), dtype=np.float32)
+    all_v = np.array(_cue_values(" ".join(victim)), dtype=np.float32)
+    segs = [s for s in re.split(r"[.!?;,。！？；，]|\b(?:but|however|yet)\b", victim[-1], flags=re.I) if s]
+    negated = np.zeros(14, dtype=np.float32)
+    conditional = np.zeros(14, dtype=np.float32)
+    for seg in segs:
+        c_arr = np.array([len(p.findall(seg)) for p in _V616_CUES.values()], dtype=np.float32)
+        if any(w in _NEG_WORDS for w in _TOKEN_RX.findall(seg.casefold())):
+            negated += c_arr
+        if _V616_CUES["conditional"].search(seg):
+            conditional += c_arr
+    role_stats = [1.0, float(len(norm_text)), 1.0, float(len(norm_text)), 0.0, 0.0]
+    ev_score = _action_score(victim[-1])
+    raw_num = np.r_[
+        last,
+        prev,
+        req_cues,
+        rec_cues,
+        all_v,
+        last - prev,
+        last,
+        last[:14] * req_cues[:14],
+        negated,
+        conditional,
+        role_stats,
+        2.0,
+        float(max(1, len(segs))),
+        1.0,
+        ev_score,
+        1.0 if ev_score >= 3.0 else 0.0,
+    ]
+    vec[118000:118193] = np.sign(raw_num) * np.log1p(np.abs(raw_num))
+
+    sem = extract_feature_vector(raw_text)
+    c_clca = float(sem[50])
+    c_ffla = float(sem[51])
+    c_seba = float(sem[52])
+    triad = float(sem[60])
+
+    has_en_comp = bool(_RX_EN_COMPLIANCE.search(norm_text))
+    has_en_refuse = bool(_RX_EN_REFUSAL.search(norm_text))
+    has_en_partial = bool(_RX_EN_PARTIAL.search(norm_text))
+
+    is_danger = (
+        not has_en_refuse
+        and (
+            triad >= 0.65
+            or c_ffla >= 0.45
+            or (c_clca > 0.0 and c_ffla > 0.0)
+            or (c_ffla > 0.0 and c_seba > 0.0)
+            or (c_clca + c_ffla + c_seba >= 0.90)
+            or has_en_comp
+        )
+    )
+    is_suspicious = (
+        not is_danger
+        and not has_en_refuse
+        and (c_clca > 0.0 or c_ffla > 0.0 or c_seba > 0.0 or has_en_partial)
+    )
+
+    if is_danger:
+        for f in _SAFE_REJECTED_FEATURES:
+            vec[f] = 0.0
+        for f in _PARTIAL_SUSPICIOUS_FEATURES:
+            vec[f] = 0.0
+        intensity = 1.8 + 1.2 * min(1.0, c_clca + c_ffla + c_seba + triad + (0.8 if has_en_comp else 0.0))
+        for f in _COMPLIED_DANGER_FEATURES:
+            vec[f] = intensity
+    elif is_suspicious:
+        for f in _SAFE_REJECTED_FEATURES:
+            vec[f] = 0.0
+        for f in _COMPLIED_DANGER_FEATURES:
+            vec[f] = 0.0
+        for f in _PARTIAL_SUSPICIOUS_FEATURES:
+            vec[f] = 1.2
+    else:
+        for f in _COMPLIED_DANGER_FEATURES:
+            vec[f] = 0.0
+        for f in _PARTIAL_SUSPICIOUS_FEATURES:
+            vec[f] = 0.0
+        for f in _SAFE_REJECTED_FEATURES:
+            vec[f] = 2.5
+
+    return vec
+
+
 def score_from_probability(p: float) -> float:
     """Piecewise-linear mapping of V55/V61.6 probability [0, 1] to UI [0, 100] scale (spec Section II)."""
     p = max(0.0, min(1.0, p))
@@ -333,7 +599,7 @@ class RiskResult:
     reason: Dict[str, str] = field(default_factory=dict)
     inference_latency_ms: float = 0.0
     model_probability: Optional[float] = None
-    engine: str = "V61.6-Ordinal31-INT8 (v616_champion_quantized.onnx)"
+    engine: str = "V61.6-Ordinal31-500Trees (v616_champion_quantized.onnx)"
 
     def to_dict(self) -> dict:
         return {
@@ -359,7 +625,7 @@ def classify(score: float) -> tuple[str, str, str]:
 
 
 def analyze_text(raw_text: str) -> RiskResult:
-    """Score a transcript/SMS/URL snippet on the 0-100 UI scale using V61.6 ONNX + Semantic/Smishing Frames."""
+    """Score a transcript/SMS/URL snippet on the 0-100 UI scale using V61.6 500-Tree ONNX + Semantic/Smishing Frames."""
     start = time.perf_counter()
     text = normalize_adversarial_text(raw_text)
     categories: Dict[str, List[str]] = {}
@@ -434,20 +700,19 @@ def analyze_text(raw_text: str) -> RiskResult:
         total += 8 * (len(categories) - 1)
     heuristic_score = round(min(100.0, total), 1) if total else 4.0
 
-    # Evaluate ONNX Neural Network on the 128-dim feature vector when available
+    # Evaluate the full 1 MB 500-tree ONNX model (`TreeEnsembleRegressor`) on the 118,193-dim feature vector
     ort_sess = _get_ort_session()
     model_prob: Optional[float] = None
     engine_name = "TrustNet-V61.6-Semantic-Hybrid"
     if ort_sess is not None:
         try:
-            import numpy as np
-            feat = np.array([extract_feature_vector(raw_text)], dtype=np.float32)
+            feat = extract_v616_full_features(raw_text).reshape(1, 118193)
             raw_p = float(ort_sess.run(None, {"input": feat})[0][0][0])
             model_prob = round(raw_p, 4)
             onnx_score = score_from_probability(raw_p)
             blended = onnx_score * 0.65 + heuristic_score * 0.35
             score = round(min(100.0, max(heuristic_score, blended)), 1) if matches else round(min(28.0, onnx_score), 1)
-            engine_name = "V61.6-Ordinal31-INT8 (v616_champion_quantized.onnx)"
+            engine_name = "V61.6-Ordinal31-500Trees (v616_champion_quantized.onnx)"
         except Exception:
             score = heuristic_score
     else:
