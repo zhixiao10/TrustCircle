@@ -165,13 +165,14 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
           rows: [
             _kv(s.t('xai.tone'), r.tilaTone.of(l)),
             _Meter(label: s.t('xai.urgency'), value: r.tilaUrgency),
-            _kv(
-              s.t('xai.tila.acoustic'),
-              '${r.tilaAcoustic.speakingRateCps.toStringAsFixed(1)} char/s  ·  '
-              'F0 ${r.tilaAcoustic.pitchTensionHz.toStringAsFixed(0)} Hz  ·  '
-              '${r.tilaAcoustic.energySpikeDb.toStringAsFixed(1)} dB',
-              mono: true,
-            ),
+            if (r.tilaAcoustic.hasAudioTelemetry)
+              _kv(
+                s.t('xai.tila.acoustic'),
+                '${r.tilaAcoustic.speakingRateCps.toStringAsFixed(1)} char/s  ·  '
+                'F0 ${r.tilaAcoustic.pitchTensionHz.toStringAsFixed(0)} Hz  ·  '
+                '${r.tilaAcoustic.energySpikeDb.toStringAsFixed(1)} dB',
+                mono: true,
+              ),
             _Meter(label: s.t('xai.tila.imperative'), value: r.tilaCoercion.imperativeCoercion),
             _Meter(label: s.t('xai.tila.pace'), value: r.tilaCoercion.speechPacePressure),
             _Meter(label: s.t('xai.tila.escalation'), value: r.tilaCoercion.threatEscalationSlope),
@@ -217,30 +218,9 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           ),
         ),
-        _sectionTitle('⚖️  ${s.t('xai.glossary')}'),
-        GlassCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(children: [
-            for (final g in _glossary)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SizedBox(width: 92, child: Text(g.$1, style: const TextStyle(fontWeight: FontWeight.w700, color: TC.cyan))),
-                  Expanded(child: Text(g.$2, style: const TextStyle(color: TC.textMid, fontSize: 13, height: 1.35))),
-                ]),
-              ),
-          ]),
-        ),
       ],
     );
   }
-
-  static const _glossary = <(String, String)>[
-    ('地檢署', 'Taiwan District Prosecutors Office (never 公安局)'),
-    ('監管帳戶', 'Asset Custody Account'),
-    ('偵查不公開', 'Principle of Confidential Criminal Investigation (CCP Art. 245)'),
-    ('拘提', 'Judicial Arrest / Coercive Summons'),
-  ];
 
   Widget _sectionTitle(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 16, 4, 10),
@@ -429,7 +409,7 @@ class _TimelineTile extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(
-          width: 56,
+          width: 48,
           child: Column(children: [
             Text(entry.time, style: TextStyle(color: _color, fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()])),
             Container(width: 2, height: 52, margin: const EdgeInsets.only(top: 4), color: _color.withValues(alpha: 0.35)),
@@ -444,7 +424,13 @@ class _TimelineTile extends StatelessWidget {
               Row(children: [
                 StatusPill(label: _tag, color: _color, dot: false),
                 const SizedBox(width: 8),
-                Text(entry.speaker, style: const TextStyle(color: TC.textLow, fontSize: 12)),
+                Expanded(
+                  child: Text(
+                    entry.speaker,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: TC.textLow, fontSize: 12),
+                  ),
+                ),
               ]),
               const SizedBox(height: 8),
               Text(originalLabel, style: const TextStyle(color: TC.textLow, fontSize: 10.5, letterSpacing: 0.4)),

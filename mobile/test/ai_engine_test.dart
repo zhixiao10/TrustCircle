@@ -1,10 +1,71 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:trustcircle/core/data/demo_data.dart';
+import 'package:trustcircle/features/on_device_ai/engine/onnx_v616_runner.dart';
 import 'package:trustcircle/features/on_device_ai/engine/trustnet_engine.dart';
 import 'package:trustcircle/features/xai_drawer/models/local_forensics.dart';
 
 void main() {
-  group('TrustNet V55 128-dim Semantic & Compositional Engine', () {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('V61.6 ONNX Model (assets/models/v616_champion_quantized.onnx) Execution', () {
+    final heuristic = HeuristicTrustNetEngine();
+
+    test('parses v616_champion_quantized.onnx protobuf tensors and runs V61.6 Two-Threshold Ordinal inference', () async {
+      final onnxFile = File('assets/models/v616_champion_quantized.onnx');
+      expect(onnxFile.existsSync(), isTrue, reason: 'v616_champion_quantized.onnx must exist');
+      final bytes = onnxFile.readAsBytesSync();
+      final onnxRunner = OnnxV616GraphRunner.fromBytes(bytes, heuristic);
+
+      // 1. NHI Phishing SMS sample in _ScanCard ("試試範例")
+      final r1 = await onnxRunner.analyze(
+        '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。',
+      );
+      expect(r1.engine, contains('v616_champion_quantized.onnx'));
+      expect(r1.score, greaterThanOrEqualTo(60.0));
+      expect(r1.pPartialOrComplied, isNotNull);
+      expect(r1.pComplied, isNotNull);
+      expect(r1.pPartialOrComplied!, greaterThanOrEqualTo(r1.pComplied!));
+      expect(r1.disposition, equals('COMPLIED'));
+
+      // 2. Unseen synonym paraphrase ("把錢放到法院安全保險箱")
+      final r2 = await onnxRunner.analyze(
+        '這裡是台北地檢署書記官，為證明您的資金清白，請在下午三點前把錢放到法院安全保險箱，偵查不公開不得告知家屬！',
+      );
+      expect(r2.score, greaterThanOrEqualTo(60.0));
+      expect(r2.isDanger, isTrue);
+
+      // 3. V61.6 English compliance utterance
+      final r3 = await onnxRunner.analyze(
+        'I will verify the reference number and transfer the deposit to the official custody account right now.',
+      );
+      expect(r3.score, greaterThanOrEqualTo(60.0));
+      expect(r3.pComplied!, greaterThan(0.50));
+
+      // 4. User's Smishing SMS with obfuscated URL (https://inflrj,vip/) and variant Kanji (査詢)
+      final rSmish = await onnxRunner.analyze(
+        '汽燃費逾期徵收通知】您的111年度汽燃費逾期金額2880元,請於112/04/05前繳納,https://inflrj,vip/回復1開始連結査詢',
+      );
+      expect(rSmish.score, greaterThanOrEqualTo(90.0));
+      expect(rSmish.disposition, equals('COMPLIED'));
+      expect(rSmish.matches, isNotEmpty);
+
+      // 5. Unseen pretext & obfuscated domain variation ("大樓公共基金" + "https://pay-tw,xyz" + "輸入Y")
+      final rSmishVar = await onnxRunner.analyze(
+        '【大樓管委會】您的113年度公共基金逾期金額1500元，請於05/10前繳納 https://pay-tw,xyz 輸入Y開始連結查询',
+      );
+      expect(rSmishVar.score, greaterThanOrEqualTo(90.0));
+      expect(rSmishVar.disposition, equals('COMPLIED'));
+
+      // 6. Benign everyday message
+      final rSafe = await onnxRunner.analyze('媽，我今晚七點半回家吃飯，不用幫我留湯喔。');
+      expect(rSafe.score, lessThan(30.0));
+      expect(rSafe.disposition, equals('REJECTED'));
+    });
+  });
+
+  group('TrustNet V55/V61.6 128-dim Semantic & Compositional Engine', () {
     final engine = HeuristicTrustNetEngine();
 
     test('produces 128-dim feature vector with compositional triad and n-gram hashes', () {
@@ -45,6 +106,23 @@ void main() {
       expect(report.tilaCoercion.threatEscalationSlope, greaterThan(0.30));
       expect(report.tilaAcoustic.speakingRateCps, greaterThan(4.0));
       expect(report.tilaMarkers, isNotEmpty);
+    });
+
+    test('produces genuine evidence-driven XAI report without fake timestamps or unrelated judicial boilerplate on SMS', () {
+      const sms = '汽燃費逾期徵收通知】您的111年度汽燃費逾期金額2880元,請於112/04/05前繳納,https://inflrj,vip/回復1開始連結査詢';
+      final risk = engine.explain(sms);
+      final report = LocalForensics.build(
+        sms,
+        risk,
+        analyzeSentence: engine.explain,
+      );
+      expect(report.clcaTarget.zh, contains('公路監理'));
+      expect(report.fflaAccount, contains('https://inflrj,vip'));
+      expect(report.tilaAcoustic.hasAudioTelemetry, isFalse);
+      expect(report.timeline, isNotEmpty);
+      expect(report.timeline.first.time, equals('#1'));
+      expect(report.mitigation.zh.first, contains('https://inflrj,vip'));
+      expect(report.mitigation.zh.any((m) => m.contains('.gov.tw')), isTrue);
     });
   });
 

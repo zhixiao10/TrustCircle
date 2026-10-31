@@ -20,7 +20,6 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late final TextEditingController _url = TextEditingController(text: ref.read(settingsProvider).backendUrl);
   String _modelMsg = '';
-  bool _checking = false;
   bool? _serverOk;
   bool _overlayGranted = false;
 
@@ -36,20 +35,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void dispose() {
     _url.dispose();
     super.dispose();
-  }
-
-  Future<void> _checkModel(S s) async {
-    setState(() {
-      _checking = true;
-      _modelMsg = s.t('settings.model.checking');
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    if (mounted) {
-      setState(() {
-        _checking = false;
-        _modelMsg = s.t('settings.model.upToDate');
-      });
-    }
   }
 
   Future<void> _testServer() async {
@@ -128,27 +113,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(s.t('settings.model.version'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                Text(
-                  engine.when(
-                    data: (e) => e.name,
-                    loading: () => s.t('common.loading'),
-                    error: (e, _) => '$e',
-                  ),
-                  style: const TextStyle(color: TC.textLow, fontSize: 12),
-                ),
               ]),
             ),
-            TextButton(
-              key: const Key('check_model_update'),
-              onPressed: _checking ? null : () => _checkModel(s),
-              child: Text(s.t('settings.model.check'), style: const TextStyle(color: TC.cyan, fontWeight: FontWeight.w700)),
-            ),
           ]),
-          if (_modelMsg.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(_modelMsg, key: const Key('model_msg'), style: const TextStyle(color: TC.safe, fontSize: 12.5)),
-            ),
           toggle(s.t('settings.model.autoUpdate'), st.autoUpdateModel, (v) => ctl.update((x) => x.copyWith(autoUpdateModel: v))),
         ]),
         section(s.t('settings.sensors'), [

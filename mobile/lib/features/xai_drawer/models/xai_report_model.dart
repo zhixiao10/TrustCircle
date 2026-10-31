@@ -43,7 +43,7 @@ class TimelineEntry {
 
   factory TimelineEntry.fromJson(Map j) => TimelineEntry(
         time: (j['time'] ?? '').toString(),
-        speaker: (j['speaker'] ?? 'Scammer').toString(),
+        speaker: (j['speaker'] ?? '').toString(),
         originalZh: (j['original_chinese_transcript'] ?? '').toString(),
         quote: (j['original_quote'] ?? '').toString(),
         category: (j['category'] ?? '').toString(),
@@ -52,23 +52,29 @@ class TimelineEntry {
 
 class TilaAcousticMetrics {
   const TilaAcousticMetrics({
-    this.speakingRateCps = 3.5,
-    this.pitchTensionHz = 172.0,
-    this.energySpikeDb = -16.0,
-    this.pauseRatio = 0.28,
+    this.speakingRateCps = 0.0,
+    this.pitchTensionHz = 0.0,
+    this.energySpikeDb = 0.0,
+    this.pauseRatio = 0.0,
+    this.hasAudioTelemetry = false,
   });
   final double speakingRateCps;
   final double pitchTensionHz;
   final double energySpikeDb;
   final double pauseRatio;
+  final bool hasAudioTelemetry;
 
-  factory TilaAcousticMetrics.fromJson(Object? j) {
+  factory TilaAcousticMetrics.fromJson(Object? j, {String? analysisMode}) {
     if (j is! Map) return const TilaAcousticMetrics();
+    final hasAudio = analysisMode != null
+        ? analysisMode.contains('acoustic_telemetry')
+        : (j['has_audio_telemetry'] == true);
     return TilaAcousticMetrics(
-      speakingRateCps: ((j['speaking_rate_cps'] ?? 3.5) as num).toDouble(),
-      pitchTensionHz: ((j['pitch_tension_hz'] ?? 172.0) as num).toDouble(),
-      energySpikeDb: ((j['energy_spike_db'] ?? -16.0) as num).toDouble(),
-      pauseRatio: ((j['pause_ratio'] ?? 0.28) as num).toDouble(),
+      speakingRateCps: ((j['speaking_rate_cps'] ?? 0.0) as num).toDouble(),
+      pitchTensionHz: ((j['pitch_tension_hz'] ?? 0.0) as num).toDouble(),
+      energySpikeDb: ((j['energy_spike_db'] ?? 0.0) as num).toDouble(),
+      pauseRatio: ((j['pause_ratio'] ?? 0.0) as num).toDouble(),
+      hasAudioTelemetry: hasAudio,
     );
   }
 }
@@ -149,6 +155,7 @@ class XaiReport {
     final timeline = (j['red_flag_timeline'] as List?) ?? const [];
     final session = j['session_payload'] as Map?;
     final fast = j['fast_path_evaluation'] as Map?;
+    final mode = tila['analysis_mode']?.toString();
     return XaiReport(
       engine: (j['xai_engine'] ?? j['engine'] ?? 'rule-based-offline').toString(),
       clcaStatus: (clca['status'] ?? 'SAFE').toString(),
@@ -161,7 +168,7 @@ class XaiReport {
       sebaTactics: BiList.fromJson(seba['tactics_used']),
       tilaUrgency: ((tila['urgency_rating'] ?? 0) as num).toDouble(),
       tilaTone: Bi.fromJson(tila['tone']),
-      tilaAcoustic: TilaAcousticMetrics.fromJson(tila['acoustic_metrics']),
+      tilaAcoustic: TilaAcousticMetrics.fromJson(tila['acoustic_metrics'], analysisMode: mode),
       tilaCoercion: TilaCoercionMetrics.fromJson(tila['coercion_metrics']),
       tilaMarkers: ((tila['detected_markers'] as List?) ?? const []).map((e) => e.toString()).toList(),
       timeline: timeline.whereType<Map>().map(TimelineEntry.fromJson).toList(),

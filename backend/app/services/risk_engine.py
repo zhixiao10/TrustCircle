@@ -1,11 +1,13 @@
-"""Fast-path scam risk engine (TrustNet V55 ONNX + Compositional Semantic & Lexicon Analyzer).
+"""Fast-path scam risk engine (V61.6 -> v55_champion_quantized.onnx + Compositional Semantic & Smishing Analyzer).
 
 Combines:
-1. 50 bilingual scam lexicon & paraphrase concept patterns (CLCA / FFLA / SEBA)
-2. Compositional Semantic Frame Triad detection ([Asset] + [Relocation Action] + [Official/Safe Container])
-   to catch synonym substitutions and unseen novel phrasings (e.g. "把錢放到法院安全保險箱")
-3. 128-dimensional feature vector (50 lexicon + 14 compositional interaction + 64 FNV-1a subword n-grams)
-   evaluated by the bundled `v55_champion_quantized.onnx` 2-layer MLP via ONNX Runtime.
+1. Adversarial Text & Obfuscated URL Canonicalization (normalizing variant CJK chars like `査->查`, `回復1->回覆1`,
+   and comma-obfuscated URLs like `https://inflrj,vip/` -> `https://inflrj.vip/`)
+2. 50 bilingual scam lexicon, paraphrase & structural smishing patterns (CLCA / FFLA / SEBA)
+3. Compositional Semantic Frame Triads:
+   - Judicial Custody Triad: `[Asset] + [Relocation Action] + [Official/Safe Container]`
+   - Structural Smishing Triad: `[Overdue/Fee/Amount/Deadline] + [Non-.gov.tw/Obfuscated URL or Link-Unlock Trick]`
+4. 128-dimensional feature vector evaluated by `v55_champion_quantized.onnx` (distilled from V61.6 Ordinal31).
 """
 from __future__ import annotations
 
@@ -17,6 +19,55 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 from .. import config
+
+_VARIANT_CHAR_MAP = str.maketrans({
+    "査": "查",
+    "賬": "帳",
+    "戸": "戶",
+    "鏈": "連",
+    "缴": "繳",
+    "纳": "納",
+    "费": "費",
+    "证": "證",
+    "账": "帳",
+    "户": "戶",
+    "银": "銀",
+    "冻": "凍",
+    "结": "結",
+    "连": "連",
+    "击": "擊",
+    "点": "點",
+    "询": "詢",
+    "码": "碼",
+    "验": "驗",
+    "监": "監",
+    "检": "檢",
+    "处": "處",
+    "罚": "罰",
+    "税": "稅",
+    "车": "車",
+    "辆": "輛",
+})
+
+_RX_OBFUSCATED_URL_RAW = re.compile(
+    r"https?://[a-z0-9-]+(?:\s*[,，．。、]\s*[a-z0-9-]+)+",
+    re.I,
+)
+
+
+def normalize_adversarial_text(text: str) -> str:
+    """Canonicalize CJK variant characters (e.g. 査->查, 回復->回覆) and comma-obfuscated URLs."""
+    if not text:
+        return ""
+    out = text.translate(_VARIANT_CHAR_MAP)
+    out = re.sub(r"回復\s*([0-9a-zA-Z])", r"回覆\1", out)
+    out = re.sub(r"激活", "啟用", out)
+
+    def _fix_url(m: re.Match) -> str:
+        return re.sub(r"\s*[,，．。、]\s*", ".", m.group(0))
+
+    return _RX_OBFUSCATED_URL_RAW.sub(_fix_url, out)
+
 
 # (regex, category, weight, English gloss, Traditional-Chinese gloss)
 # Strictly 50 patterns aligned with dims [0..49] of `v55_champion_quantized.onnx`.
@@ -61,7 +112,7 @@ _LEXICON = [
     (r"arrest warrant|will be arrested", "SEBA", 25, "Arrest / coercive-summons threat", "拘提"),
     (r"within (30|thirty) minutes|half an hour", "SEBA", 20, "Artificial 30-minute deadline", "限時 30 分鐘"),
     (r"immediately|right now|urgent", "SEBA", 8, "Urgency pressure", "限時"),
-    # --- 37..49: Expanded Semantic Concepts & Paraphrase Clusters ----------------------
+    # --- 37..49: Expanded Semantic Concepts, Paraphrase Clusters & Smishing Invariants -
     (r"法院|地方法院|高等法院|最高法院|公證處|書記官|調查局|廉政署", "CLCA", 24, "Court / Judicial investigator impersonation", "法院/司法機關"),
     (r"專案小組|秘密調查|涉案|盜用身分|人頭帳戶|警示帳戶", "CLCA", 22, "Criminal case / mule-account accusation", "涉案與警示帳戶指控"),
     (r"supreme court|district court|federal agent|investigation bureau|interpol", "CLCA", 25, "Court / Investigation agency impersonation", "法院/司法機關"),
@@ -71,38 +122,53 @@ _LEXICON = [
     (r"取消分期|解除分期|重複扣款|扣款設定錯誤|約定轉帳|螢幕共享|遠端協助", "FFLA", 32, "Installment cancellation / screen-sharing scam", "解除分期/遠端操作詐騙"),
     (r"USDT|泰達幣|虛擬貨幣|加密貨幣|冷錢包|託管錢包", "FFLA", 30, "Cryptocurrency / virtual asset transfer demand", "虛擬貨幣轉移要求"),
     (r"(safe|court|official|protective|escrow) (box|vault|locker|account|custody)|(put|move|deposit) .{0,15}(money|funds|savings|cash) .{0,15}(court|safe|vault|box)", "FFLA", 40, "Semantic frame: moving assets to safe vault/custody", "將資金移交司法保管/保險箱"),
-    (r"不准掛斷|不要掛電話|不可掛斷|保持通話|全天候監控|全程錄音監控", "SEBA", 26, "Call-lock & continuous surveillance coercion", "強制保持通話與監控"),
-    (r"傳票|羈押|收押禁見|強制執行|坐牢|判刑|連累家人|影響子女", "SEBA", 26, "Judicial detention / family implication threat", "羈押與連累家屬恐嚇"),
-    (r"聽懂了?嗎|聽清楚了?嗎|配不配合|後果自負|自己看著辦", "SEBA", 20, "Interrogative dominance & verbal intimidation", "高壓詰問與恐嚇語氣"),
-    (r"do not hang up|stay on the line|under surveillance|consequences|go to prison", "SEBA", 25, "Call-lock & imprisonment coercion", "強制保持通話與監控"),
+    (r"不准掛斷|不要掛電話|不可掛斷|保持通話|全天候監控|全程錄音監控|傳票|羈押|收押禁見|強制執行|坐牢|判刑|連累家人|聽懂了?嗎|後果自負|do not hang up|stay on the line|under surveillance", "SEBA", 26, "Call-lock, detention threat & verbal intimidation", "強制保持通話與羈押恐嚇"),
+    (r"https?://[^\s，。]*(?:[,，．][a-z]{2,}|\.(?:vip|top|xyz|icu|cc|club|fun|ink|buzz|wang|loan|click|work|shop|site|online|live|pw)\b)|(?:bit\.ly|tinyurl\.com|reurl\.cc|pse\.is|t\.cn)/[a-z0-9]+", "FFLA", 38, "Obfuscated URL or disposable phishing domain (.vip/.top/.xyz)", "混淆釣魚網址或可疑高風險網域"),
+    (r"(?:回[覆復]|輸入|傳送)\s*[0-9a-zA-Z]+\s*(?:開始|啟用|激活|開啟|即可)?\s*(?:連結|網址|查[詢訊])|(?:開始|啟用|激活|點擊)\s*(?:連結|網址)\s*(?:查[詢訊]|繳[納費]|驗證|領取)?|複製(?:網址|連結)至瀏覽器", "SEBA", 36, "SMS link-unlock trick (reply 1 to activate phishing link)", "誘騙回覆數字啟用釣魚連結"),
+    (r"(?:汽燃費|燃料費|牌照稅|通行費|遠通|eTag|ETC|停車費|水電費|自來水|台電|罰單|罰鍰|交通違規|稅單|健保費|包裹|快遞|海關|發票|載具|普發).{0,14}(?:逾期|欠費|未繳|徵收|催繳|補繳|扣款|異常|退費|到期|中[獎獎]|無法投遞)|(?:逾期|欠費|未繳)(?:徵收|催繳)?通知|(?:逾期|應繳)金額\s*\d+\s*元", "CLCA", 30, "Public fee / bill / parcel overdue smishing pretext", "假冒民生規費或包裹逾期催繳"),
 ]
 _COMPILED = [(re.compile(p, re.I), c, w, en, zh) for p, c, w, en, zh in _LEXICON]
 
-# Compositional Semantic Frame Roots (catches unseen synonym combinations)
+# Compositional Semantic Frame Roots (catches unseen synonym combinations & smishing structures)
 _RX_ASSET_ROOT = re.compile(
-    r"錢|存款|資金|現金|帳戶|帳號|財產|積蓄|點數|驗證碼|密碼|money|fund|cash|deposit|account|saving|asset|otp|code",
+    r"錢|存款|資金|現金|帳戶|帳號|財產|積蓄|點數|驗證碼|密碼|金額|\d+\s*元|費|稅|罰鍰|帳單|money|fund|cash|deposit|account|saving|asset|otp|code|fee|bill|tax",
     re.I,
 )
 _RX_ACTION_ROOT = re.compile(
-    r"放到|存入|轉入|轉帳|匯款|交給|領出|提領|移至|移置|購買|提供|操作|保管|put|move|transfer|send|withdraw|deposit|hand|keep|place",
+    r"放到|存入|轉入|轉帳|匯款|交給|領出|提領|移至|移置|購買|提供|操作|保管|繳納|繳費|補繳|支付|點擊|連結|查詢|回覆|輸入|put|move|transfer|send|withdraw|deposit|hand|keep|place|pay|click|reply",
     re.I,
 )
 _RX_CONTAINER_ROOT = re.compile(
-    r"法院|地檢|檢察|刑事|警|公證|監管|安全|保險箱|保險櫃|保管箱|金庫|專戶|專員|court|prosecut|police|safe|vault|box|custody|official",
+    r"法院|地檢|檢察|刑事|警|公證|監管|安全|保險箱|保險櫃|保管箱|金庫|專戶|專員|https?://|[a-z0-9-]+\.(?:vip|top|xyz|icu|cc|club|fun|ink|tw|com)|court|prosecut|police|safe|vault|box|custody|official",
     re.I,
 )
 _RX_COERCION_ROOT = re.compile(
-    r"必須|立刻|馬上|立即|限時|否則|不得|不准|不可|保密|拘提|收押|凍結|逮捕|must|immediately|urgent|arrest|freez|secret|don't tell",
+    r"必須|立刻|馬上|立即|限時|否則|不得|不准|不可|保密|拘提|收押|凍結|逮捕|逾期|欠費|未繳|徵收|催繳|罰鍰|註銷|停水|停電|前繳納|must|immediately|urgent|arrest|freez|secret|don't tell|overdue|unpaid|expire",
     re.I,
 )
 _RX_IMPERATIVE = re.compile(
-    r"請|必須|立刻|馬上|立即|快點|趕快|不得|不准|不要|否則|聽懂|配合|must|immediately|now|do not|don't|or else",
+    r"請|必須|立刻|馬上|立即|快點|趕快|不得|不准|不要|否則|聽懂|配合|回覆|輸入|點擊|前繳納|must|immediately|now|do not|don't|or else|reply|click",
     re.I,
 )
 _RX_DIGITS = re.compile(r"\d{3,}")
 
+_RX_SMISH_PRETEXT = re.compile(
+    r"逾期|欠費|未繳|催繳|徵收|補繳|應繳|罰單|罰鍰|費用|費|稅|帳單|扣款|停水|停電|註銷|異常|包裹|快遞|載具|發票|退費|補助|到期|\d+\s*元|overdue|unpaid|bill|fee|tax|parcel|expire",
+    re.I,
+)
+_RX_ANY_URL = re.compile(
+    r"https?://[^\s，。]+|[a-z0-9]{3,}\s*[,，．.]\s*(?:vip|top|xyz|icu|cc|club|fun|ink|tw|com|net|org)\b",
+    re.I,
+)
+_RX_OFFICIAL_GOV_URL = re.compile(r"https?://[a-z0-9.-]+\.gov\.tw\b", re.I)
+_RX_LINK_TRICK = re.compile(
+    r"(?:回[覆復]|輸入|傳送)\s*[0-9a-zA-Z]+|(?:開始|啟用|激活|點擊|開啟|複製)\s*(?:連結|網址)|連結查[詢訊]",
+    re.I,
+)
+
 _SNIPPETS = {
     "CUSTODY": ("Demanding fund transfer to custody account", "假冒地檢署要求資金監管"),
+    "SMISHING": ("Phishing SMS with obfuscated URL & overdue fee pretext", "假冒規費/帳單催繳之釣魚簡訊"),
     "FFLA": ("Requesting money, codes or point cards", "要求匯款、驗證碼或購買點數"),
     "CLCA": ("Impersonating a government authority", "疑似冒充公務機關"),
     "SEBA": ("Applying secrecy and time pressure", "以保密與限時施壓"),
@@ -112,6 +178,8 @@ _SNIPPETS = {
 _REASONS = {
     "CUSTODY": ("The caller demands a transfer to a 'custody account' - this is 100% a scam script.",
                 "對方要求轉帳至監管帳戶，此為 100% 詐騙話術"),
+    "SMISHING": ("This SMS combines an overdue fee/bill pretext with a non-.gov.tw/obfuscated URL or reply-to-unlock link trick.",
+                 "簡訊結合「逾期催繳」與「非政府混淆網址／回覆數字啟用連結」，為典型釣魚簡訊"),
     "FFLA": ("The caller is asking for money, OTP codes or point cards.",
              "對方要求匯款、提供驗證碼或購買點數，極可能為詐騙"),
     "CLCA": ("The caller claims to be a prosecutor or police officer.",
@@ -134,7 +202,7 @@ def _get_ort_session():
     try:
         import onnxruntime as ort
         repo_root = Path(__file__).resolve().parents[3]
-        onnx_path = repo_root / "mobile" / "assets" / "models" / "v55_champion_quantized.onnx"
+        onnx_path = repo_root / "mobile" / "assets" / "models" / "v616_champion_quantized.onnx"
         if onnx_path.exists():
             _ORT_SESSION = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
     except Exception:
@@ -150,9 +218,10 @@ def _fnv1a_32(s: str) -> int:
     return h
 
 
-def extract_feature_vector(text: str) -> List[float]:
-    """Compute the 128-dim feature vector shared between Dart and Python for TrustNet V55 ONNX."""
+def extract_feature_vector(raw_text: str) -> List[float]:
+    """Compute the 128-dim feature vector shared between Dart and Python for `v55_champion_quantized.onnx`."""
     vec = [0.0] * 128
+    text = normalize_adversarial_text(raw_text)
     clean = text.strip().lower()
     if not clean:
         return vec
@@ -161,10 +230,13 @@ def extract_feature_vector(text: str) -> List[float]:
     ffla_score = 0.0
     seba_score = 0.0
 
+    has_raw_obf_url = bool(_RX_OBFUSCATED_URL_RAW.search(raw_text))
+
     for i, (rx, cat, weight, _, _) in enumerate(_COMPILED):
         if i >= 50:
             break
-        if rx.search(text):
+        matched = bool(rx.search(text)) or bool(rx.search(raw_text)) or (i == 47 and has_raw_obf_url)
+        if matched:
             norm_w = min(1.0, weight / 40.0)
             vec[i] = norm_w
             if cat == "CLCA":
@@ -173,6 +245,18 @@ def extract_feature_vector(text: str) -> List[float]:
                 ffla_score += norm_w
             elif cat == "SEBA":
                 seba_score += norm_w
+
+    has_smish_pretext = bool(_RX_SMISH_PRETEXT.search(text))
+    has_any_url = bool(_RX_ANY_URL.search(text)) or has_raw_obf_url
+    has_gov_url = bool(_RX_OFFICIAL_GOV_URL.search(text)) and not has_raw_obf_url
+    has_non_gov_url = has_any_url and not has_gov_url
+    has_link_trick = bool(_RX_LINK_TRICK.search(text))
+
+    if has_smish_pretext and (has_non_gov_url or has_link_trick):
+        clca_score += 0.65
+        ffla_score += 0.85
+        if has_link_trick or has_raw_obf_url:
+            seba_score += 0.75
 
     c_clca = min(1.0, clca_score)
     c_ffla = min(1.0, ffla_score)
@@ -188,15 +272,17 @@ def extract_feature_vector(text: str) -> List[float]:
 
     n_asset = len(_RX_ASSET_ROOT.findall(text))
     n_action = len(_RX_ACTION_ROOT.findall(text))
-    n_container = len(_RX_CONTAINER_ROOT.findall(text))
-    n_coercion = len(_RX_COERCION_ROOT.findall(text))
+    n_container = len(_RX_CONTAINER_ROOT.findall(text)) + (1 if has_non_gov_url else 0)
+    n_coercion = len(_RX_COERCION_ROOT.findall(text)) + (1 if has_link_trick else 0)
 
     vec[57] = min(1.0, n_asset * 0.5)
     vec[58] = min(1.0, n_action * 0.5)
     vec[59] = min(1.0, n_container * 0.5)
-    vec[60] = 1.0 if (n_asset > 0 and n_action > 0 and n_container > 0) else (
+    triad_judicial = 1.0 if (n_asset > 0 and n_action > 0 and n_container > 0) else (
         0.65 if (n_asset > 0 and n_container > 0) else 0.0
     )
+    triad_smishing = 1.0 if (has_smish_pretext and (has_non_gov_url or has_link_trick)) else 0.0
+    vec[60] = max(triad_judicial, triad_smishing)
     vec[61] = min(1.0, len(_RX_IMPERATIVE.findall(text)) / 4.0)
     vec[62] = min(1.0, len(_RX_DIGITS.findall(text)) / 2.0)
     vec[63] = min(1.0, n_coercion * 0.4)
@@ -226,7 +312,7 @@ def extract_feature_vector(text: str) -> List[float]:
 
 
 def score_from_probability(p: float) -> float:
-    """Piecewise-linear mapping of V55 probability [0, 1] to UI [0, 100] scale (spec Section II)."""
+    """Piecewise-linear mapping of V55/V61.6 probability [0, 1] to UI [0, 100] scale (spec Section II)."""
     p = max(0.0, min(1.0, p))
     if p < 0.28:
         return p / 0.28 * 29.9
@@ -247,7 +333,7 @@ class RiskResult:
     reason: Dict[str, str] = field(default_factory=dict)
     inference_latency_ms: float = 0.0
     model_probability: Optional[float] = None
-    engine: str = "TrustNet-V55-ONNX"
+    engine: str = "V61.6-Ordinal31-INT8 (v616_champion_quantized.onnx)"
 
     def to_dict(self) -> dict:
         return {
@@ -272,26 +358,60 @@ def classify(score: float) -> tuple[str, str, str]:
     return "SAFE", "REJECTED", "#00E676"
 
 
-def analyze_text(text: str) -> RiskResult:
-    """Score a transcript/SMS/URL snippet on the 0-100 UI scale using V55 ONNX + Semantic Frames."""
+def analyze_text(raw_text: str) -> RiskResult:
+    """Score a transcript/SMS/URL snippet on the 0-100 UI scale using V61.6 ONNX + Semantic/Smishing Frames."""
     start = time.perf_counter()
+    text = normalize_adversarial_text(raw_text)
     categories: Dict[str, List[str]] = {}
     matches: List[dict] = []
     seen_gloss = set()
     total = 0.0
 
     for rx, cat, weight, en, zh in _COMPILED:
-        m = rx.search(text)
+        m = rx.search(raw_text) or rx.search(text)
         if not m:
             continue
         key = (cat, zh)
-        if key in seen_gloss:  # zh/en variants of the same concept count once
+        if key in seen_gloss:
             continue
         seen_gloss.add(key)
         total += weight
         categories.setdefault(cat, []).append(m.group(0))
         matches.append({"category": cat, "term": m.group(0), "weight": weight,
                         "gloss_en": en, "gloss_zh": zh})
+
+    # Structural Smishing Triad fallback (catches unseen fee/bill names + obfuscated/non-gov link or reply trick)
+    m_pretext = _RX_SMISH_PRETEXT.search(text)
+    m_raw_obf = _RX_OBFUSCATED_URL_RAW.search(raw_text)
+    m_any_url = m_raw_obf or _RX_ANY_URL.search(text)
+    is_gov_url = bool(_RX_OFFICIAL_GOV_URL.search(text)) and m_raw_obf is None
+    m_link_trick = _RX_LINK_TRICK.search(text)
+
+    if m_pretext and ((m_any_url and not is_gov_url) or m_link_trick):
+        if m_raw_obf and ("FFLA", "混淆釣魚網址或可疑高風險網域") not in seen_gloss:
+            seen_gloss.add(("FFLA", "混淆釣魚網址或可疑高風險網域"))
+            total += 38
+            categories.setdefault("FFLA", []).append(m_raw_obf.group(0))
+            matches.append({
+                "category": "FFLA",
+                "term": m_raw_obf.group(0),
+                "weight": 38,
+                "gloss_en": "Adversarial comma-obfuscated phishing URL",
+                "gloss_zh": "混淆釣魚網址（以逗號偽裝網域）",
+            })
+        if ("FFLA", "結構化釣魚框架") not in seen_gloss:
+            seen_gloss.add(("FFLA", "結構化釣魚框架"))
+            anchor = m_any_url or m_link_trick
+            term_str = f"{m_pretext.group(0)}…{anchor.group(0)}"
+            total += 36
+            categories.setdefault("FFLA", []).append(term_str)
+            matches.append({
+                "category": "FFLA",
+                "term": term_str,
+                "weight": 36,
+                "gloss_en": "Structural smishing frame: overdue fee/bill pretext + external link/unlock trick",
+                "gloss_zh": "結構化釣魚框架：催繳通知結合非官方連結",
+            })
 
     # Compositional Semantic Triad fallback for unseen synonym paraphrases:
     if "FFLA" not in categories:
@@ -310,31 +430,33 @@ def analyze_text(text: str) -> RiskResult:
                 "gloss_zh": "語義框架偵測：要求將資產移轉至司法/安全容器",
             })
 
-    if len(categories) > 1:  # cross-category corroboration bonus
+    if len(categories) > 1:
         total += 8 * (len(categories) - 1)
     heuristic_score = round(min(100.0, total), 1) if total else 4.0
 
     # Evaluate ONNX Neural Network on the 128-dim feature vector when available
     ort_sess = _get_ort_session()
     model_prob: Optional[float] = None
-    engine_name = "TrustNet-V55-Semantic-Hybrid"
+    engine_name = "TrustNet-V61.6-Semantic-Hybrid"
     if ort_sess is not None:
         try:
             import numpy as np
-            feat = np.array([extract_feature_vector(text)], dtype=np.float32)
+            feat = np.array([extract_feature_vector(raw_text)], dtype=np.float32)
             raw_p = float(ort_sess.run(None, {"input": feat})[0][0][0])
             model_prob = round(raw_p, 4)
             onnx_score = score_from_probability(raw_p)
-            # Fuse explainable heuristic score with ONNX neural network score
             blended = onnx_score * 0.65 + heuristic_score * 0.35
             score = round(min(100.0, max(heuristic_score, blended)), 1) if matches else round(min(28.0, onnx_score), 1)
-            engine_name = "TrustNet-V55-Quantized-INT8 (ONNX)"
+            engine_name = "V61.6-Ordinal31-INT8 (v616_champion_quantized.onnx)"
         except Exception:
             score = heuristic_score
     else:
         score = heuristic_score
 
-    if "CLCA" in categories and "FFLA" in categories:
+    is_smishing = bool(m_pretext and ((m_any_url and not is_gov_url) or m_link_trick))
+    if is_smishing and score >= config.SUSPICIOUS_THRESHOLD:
+        key = "SMISHING"
+    elif "CLCA" in categories and "FFLA" in categories:
         key = "CUSTODY"
     elif score < config.SUSPICIOUS_THRESHOLD and not categories:
         key = "SAFE"

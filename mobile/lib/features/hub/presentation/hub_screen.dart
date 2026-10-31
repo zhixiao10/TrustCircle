@@ -165,8 +165,15 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
   DetectionResult? _result;
   String _scanned = '';
   bool _busy = false;
+  int _sampleIdx = 0;
 
-  static const _sample = '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。';
+  static const _samples = [
+    '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。',
+    '汽燃費逾期徵收通知】您的111年度汽燃費逾期金額2880元,請於112/04/05前繳納,https://inflrj,vip/回復1開始連結査詢',
+    '這裡是台北地檢署書記官，為證明您的資金清白，請在下午三點前把錢放到法院安全保險箱，偵查不公開不得告知家屬！',
+    'I will verify the reference number and transfer the deposit to the official custody account right now.',
+    '媽，我今晚七點半回家吃飯，不用幫我留湯喔。',
+  ];
 
   @override
   void dispose() {
@@ -184,6 +191,15 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
     setState(() {
       _result = r;
       _scanned = text;
+      _busy = false;
+    });
+  }
+
+  void _clear() {
+    _ctrl.clear();
+    setState(() {
+      _result = null;
+      _scanned = '';
       _busy = false;
     });
   }
@@ -223,10 +239,18 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
           TextButton(
             key: const Key('scan_sample_button'),
             onPressed: () {
-              _ctrl.text = _sample;
+              final sample = _samples[_sampleIdx % _samples.length];
+              _sampleIdx++;
+              _ctrl.text = sample;
               _scan();
             },
             child: Text(s.t('scan.sample'), style: const TextStyle(color: TC.cyan, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(width: 4),
+          TextButton(
+            key: const Key('scan_clear_button'),
+            onPressed: _clear,
+            child: Text(s.t('scan.clear'), style: const TextStyle(color: TC.textMid, fontWeight: FontWeight.w700)),
           ),
           const Spacer(),
           FilledButton(
@@ -249,6 +273,46 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
                 key: const Key('scan_snippet'),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontWeight: FontWeight.w700, color: TC.riskColor(r.score))),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            key: const Key('scan_onnx_telemetry'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.28),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: TC.outline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.memory_rounded, size: 15, color: TC.cyan),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        r.engine,
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: TC.cyan),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text(
+                      '${r.latencyMs.toStringAsFixed(2)} ms',
+                      style: const TextStyle(fontSize: 11, color: TC.textMid, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  l.isZh
+                      ? '序數雙閾值：P(Y>0)=${((r.pPartialOrComplied ?? r.probability) * 100).toStringAsFixed(1)}% · P(Y>1)=${((r.pComplied ?? (r.probability * 0.82)) * 100).toStringAsFixed(1)}% · 判定=${r.disposition}'
+                      : 'Ordinal Heads: P(Y>0)=${((r.pPartialOrComplied ?? r.probability) * 100).toStringAsFixed(1)}% · P(Y>1)=${((r.pComplied ?? (r.probability * 0.82)) * 100).toStringAsFixed(1)}% · ${r.disposition}',
+                  style: const TextStyle(fontSize: 11.5, color: TC.textMid),
+                ),
+              ],
+            ),
           ),
           if (r.matches.isNotEmpty) ...[
             const SizedBox(height: 10),

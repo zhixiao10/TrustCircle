@@ -9,7 +9,7 @@ class LexEntry {
   final String glossZh;
 }
 
-/// 50 bilingual patterns (37 core keywords + 13 semantic synonym/paraphrase clusters).
+/// 50 bilingual patterns (37 core keywords + 13 semantic synonym/paraphrase & smishing clusters).
 /// Order is strictly aligned with dims [0..49] of `v55_champion_quantized.onnx`.
 const List<LexEntry> kLexicon = [
   // --- 0..11: CLCA (authority impersonation)
@@ -18,7 +18,7 @@ const List<LexEntry> kLexicon = [
   LexEntry(r'刑事局', 'CLCA', 25, 'Criminal Investigation Bureau', '刑事局'),
   LexEntry(r'健保局|健保署', 'CLCA', 15, 'National Health Insurance Administration', '健保局'),
   LexEntry(r'金管會', 'CLCA', 20, 'Financial Supervisory Commission', '金管會'),
-  LexEntry(r'公安局?', 'CLCA', 30, 'Mainland-style Public Security (not a Taiwan agency)', '公安'),
+  LexEntry(r'公安局', 'CLCA', 30, 'Mainland-style Public Security (not a Taiwan agency)', '公安'),
   LexEntry(r'通緝', 'CLCA', 25, 'Wanted notice', '通緝'),
   LexEntry(r'洗錢', 'CLCA', 25, 'Money laundering accusation', '洗錢'),
   LexEntry(r'涉嫌', 'CLCA', 12, 'Suspect accusation', '涉嫌'),
@@ -52,7 +52,7 @@ const List<LexEntry> kLexicon = [
   LexEntry(r'arrest warrant|will be arrested', 'SEBA', 25, 'Arrest / coercive-summons threat', '拘提'),
   LexEntry(r'within (30|thirty) minutes|half an hour', 'SEBA', 20, 'Artificial 30-minute deadline', '限時 30 分鐘'),
   LexEntry(r'immediately|right now|urgent', 'SEBA', 8, 'Urgency pressure', '限時'),
-  // --- 37..49: Semantic Synonym Clusters & Paraphrase Frames
+  // --- 37..49: Semantic Synonym Clusters, Paraphrase Frames & Smishing Invariants
   LexEntry(r'法院|地方法院|高等法院|最高法院|公證處|書記官|調查局|廉政署', 'CLCA', 24, 'Court / Judicial investigator impersonation', '法院/司法機關'),
   LexEntry(r'專案小組|秘密調查|涉案|盜用身分|人頭帳戶|警示帳戶', 'CLCA', 22, 'Criminal case / mule-account accusation', '涉案與警示帳戶指控'),
   LexEntry(r'supreme court|district court|federal agent|investigation bureau|interpol', 'CLCA', 25, 'Court / Investigation agency impersonation', '法院/司法機關'),
@@ -62,8 +62,35 @@ const List<LexEntry> kLexicon = [
   LexEntry(r'取消分期|解除分期|重複扣款|扣款設定錯誤|約定轉帳|螢幕共享|遠端協助', 'FFLA', 32, 'Installment cancellation / screen-sharing scam', '解除分期/遠端操作詐騙'),
   LexEntry(r'USDT|泰達幣|虛擬貨幣|加密貨幣|冷錢包|託管錢包', 'FFLA', 30, 'Cryptocurrency / virtual asset transfer demand', '虛擬貨幣轉移要求'),
   LexEntry(r'(safe|court|official|protective|escrow) (box|vault|locker|account|custody)|(put|move|deposit) .{0,15}(money|funds|savings|cash) .{0,15}(court|safe|vault|box)', 'FFLA', 40, 'Semantic frame: moving assets to safe vault/custody', '將資金移交司法保管/保險箱'),
-  LexEntry(r'不准掛斷|不要掛電話|不可掛斷|保持通話|全天候監控|全程錄音監控', 'SEBA', 26, 'Call-lock & continuous surveillance coercion', '強制保持通話與監控'),
-  LexEntry(r'傳票|羈押|收押禁見|強制執行|坐牢|判刑|連累家人|影響子女', 'SEBA', 26, 'Judicial detention / family implication threat', '羈押與連累家屬恐嚇'),
-  LexEntry(r'聽懂了?嗎|聽清楚了?嗎|配不配合|後果自負|自己看著辦', 'SEBA', 20, 'Interrogative dominance & verbal intimidation', '高壓詰問與恐嚇語氣'),
-  LexEntry(r'do not hang up|stay on the line|under surveillance|consequences|go to prison', 'SEBA', 25, 'Call-lock & imprisonment coercion', '強制保持通話與監控'),
+  LexEntry(
+    r'不准掛斷|不要掛電話|不可掛斷|保持通話|全天候監控|全程錄音監控|傳票|羈押|收押禁見|強制執行|坐牢|判刑|連累家人|聽懂了?嗎|後果自負|do not hang up|stay on the line|under surveillance',
+    'SEBA',
+    26,
+    'Call-lock, detention threat & verbal intimidation',
+    '強制保持通話與羈押恐嚇',
+  ),
+  // 47: Obfuscated URL (https://...,vip) or Suspicious Phishing Domain (.vip/.top/.xyz/.cc/.icu/shortener)
+  LexEntry(
+    r'https?://[^\s，。]*(?:[,，．][a-z]{2,}|\.(?:vip|top|xyz|icu|cc|club|fun|ink|buzz|wang|loan|click|work|shop|site|online|live|pw)\b)|(?:bit\.ly|tinyurl\.com|reurl\.cc|pse\.is|t\.cn)/[a-z0-9]+',
+    'FFLA',
+    38,
+    'Obfuscated URL or disposable phishing domain (.vip/.top/.xyz)',
+    '混淆釣魚網址或可疑高風險網域',
+  ),
+  // 48: SMS Link-Activation & Click-Bait Social Engineering (e.g. "回復1開始連結査詢", "輸入Y啟用連結")
+  LexEntry(
+    r'(?:回[覆復]|輸入|傳送)\s*[0-9a-zA-Z]+\s*(?:開始|啟用|激活|開啟|即可)?\s*(?:連結|網址|查[詢訊])|(?:開始|啟用|激活|點擊)\s*(?:連結|網址)\s*(?:查[詢訊]|繳[納費]|驗證|領取)?|複製(?:網址|連結)至瀏覽器',
+    'SEBA',
+    36,
+    'SMS link-unlock trick (reply 1 to activate phishing link)',
+    '誘騙回覆數字啟用釣魚連結',
+  ),
+  // 49: Public Utility / Tax / Traffic Fee / Parcel Overdue Smishing Pretext
+  LexEntry(
+    r'(?:汽燃費|燃料費|牌照稅|通行費|遠通|eTag|ETC|停車費|水電費|自來水|台電|罰單|罰鍰|交通違規|稅單|健保費|包裹|快遞|海關|發票|載具|普發).{0,14}(?:逾期|欠費|未繳|徵收|催繳|補繳|扣款|異常|退費|到期|中[獎獎]|無法投遞)|(?:逾期|欠費|未繳)(?:徵收|催繳)?通知|(?:逾期|應繳)金額\s*\d+\s*元',
+    'CLCA',
+    30,
+    'Public fee / bill / parcel overdue smishing pretext',
+    '假冒民生規費或包裹逾期催繳',
+  ),
 ];
