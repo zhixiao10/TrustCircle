@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/constants/app_constants.dart';
 import '../../../core/data/trustcircle_repository.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
@@ -98,8 +97,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         Text(s.t('settings.title'), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
         const SizedBox(height: 14),
         section(s.t('settings.language'), [
-          Text(s.t('settings.language.sub'), style: const TextStyle(color: TC.textLow, fontSize: 12.5)),
-          const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
             child: SegmentedButton<AppLocale>(
@@ -158,7 +155,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           toggle(s.t('settings.sensor.call'), st.callDetection, (v) => ctl.update((x) => x.copyWith(callDetection: v))),
           toggle(s.t('settings.sensor.mic'), st.speechToText, (v) => ctl.update((x) => x.copyWith(speechToText: v))),
           toggle(s.t('settings.sensor.sms'), st.smsScan, (v) => ctl.update((x) => x.copyWith(smsScan: v))),
-          toggle(s.t('settings.sensor.link'), st.linkCheck, (v) => ctl.update((x) => x.copyWith(linkCheck: v))),
         ]),
         section(s.t('settings.privacy'), [
           toggle(s.t('settings.federated'), st.federated, (v) => ctl.update((x) => x.copyWith(federated: v)),
@@ -228,7 +224,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(
-              'TrustCircle v${AppConstants.version}\nUnified Multi-Agent AI System for Real-Time Omnichannel Scam Detection',
+              '即時詐騙偵測多代理 AI 系統',
               style: const TextStyle(color: TC.textMid, fontSize: 13, height: 1.4),
             ),
           ),

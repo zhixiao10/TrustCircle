@@ -127,24 +127,23 @@ class _MetricCard extends ConsumerWidget {
           for (final e in const [
             ('VOICE_CALL', Icons.call_rounded),
             ('SMS', Icons.sms_rounded),
-            ('WEB_LINK', Icons.link_rounded),
           ])
             Expanded(
               child: Container(
                 margin: const EdgeInsets.only(right: 8),
-                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
+                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
                 decoration: BoxDecoration(
                   color: Colors.black.withValues(alpha: 0.22),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Row(children: [
                   Icon(e.$2, size: 18, color: TC.cyan),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   Text('${data?.byChannel[e.$1] ?? 0}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(s.t('channel.${e.$1}'),
-                        overflow: TextOverflow.ellipsis, style: const TextStyle(color: TC.textMid, fontSize: 11)),
+                        overflow: TextOverflow.ellipsis, style: const TextStyle(color: TC.textMid, fontSize: 12)),
                   ),
                 ]),
               ),
@@ -199,7 +198,10 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
         Row(children: [
           const Icon(Icons.travel_explore_rounded, color: TC.cyan),
           const SizedBox(width: 8),
-          Text(s.t('scan.title'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Expanded(
+            child: Text(s.t('scan.title'),
+                overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          ),
         ]),
         const SizedBox(height: 12),
         TextField(
@@ -264,7 +266,7 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
                 report: ref.read(repositoryProvider).forensics(
                       transcript: _scanned,
                       risk: r,
-                      channel: _scanned.contains('http') ? 'WEB_LINK' : 'SMS',
+                      channel: 'SMS',
                     ),
               ),
               icon: const Icon(Icons.fact_check_rounded, size: 18),
@@ -314,7 +316,6 @@ class _SessionTile extends ConsumerWidget {
   static const _icons = {
     'VOICE_CALL': Icons.call_rounded,
     'SMS': Icons.sms_rounded,
-    'WEB_LINK': Icons.link_rounded,
   };
 
   @override
@@ -339,7 +340,10 @@ class _SessionTile extends ConsumerWidget {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(x.snippet.of(l), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
             const SizedBox(height: 2),
-            Text('${s.t('channel.${x.channel}')} · ${x.ago(l)}', style: const TextStyle(color: TC.textLow, fontSize: 12)),
+            Text(
+              '${kStrings.containsKey('channel.${x.channel}') ? s.t('channel.${x.channel}') : s.t('channel.SMS')} · ${x.ago(l)}',
+              style: const TextStyle(color: TC.textLow, fontSize: 12),
+            ),
           ]),
         ),
         Text('${x.score.round()}', style: TextStyle(color: c, fontSize: 20, fontWeight: FontWeight.w800)),

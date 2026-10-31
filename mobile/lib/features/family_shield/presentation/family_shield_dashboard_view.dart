@@ -31,18 +31,118 @@ class FamilyShieldDashboardView extends ConsumerWidget {
             child: Text(s.t('family.title'),
                 overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
           ),
-          if (fam.value?.demo == true)
-            Flexible(child: StatusPill(label: s.t('family.offlineNote'), color: TC.textMid, dot: false)),
+          if (fam.value?.demo == true || (fam.value?.members.isEmpty ?? false))
+            Flexible(child: StatusPill(label: s.t('family.offlineNote'), color: TC.cyan, dot: false)),
         ]),
       ),
       fam.when(
         loading: () => const GlassCard(child: SizedBox(height: 90, child: Center(child: CircularProgressIndicator()))),
         error: (e, _) => GlassCard(child: Text('$e')),
-        data: (d) => Column(children: [
-          for (final m in d.members) _MemberCard(member: m, locale: l, s: s),
-        ]),
+        data: (d) {
+          if (d.members.isEmpty) {
+            return _ConnectionGuideCard(s: s);
+          }
+          return Column(children: [
+            for (final m in d.members) _MemberCard(member: m, locale: l, s: s),
+          ]);
+        },
       ),
     ]);
+  }
+}
+
+class _ConnectionGuideCard extends ConsumerWidget {
+  const _ConnectionGuideCard({required this.s});
+  final S s;
+
+  Widget _step(int num, IconData icon, String title, String sub) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Container(
+          width: 28,
+          height: 28,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            gradient: TC.brandGradient,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Text('$num', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: Colors.white)),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(icon, size: 15, color: TC.cyan),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+              ),
+            ]),
+            const SizedBox(height: 2),
+            Text(sub, style: const TextStyle(color: TC.textLow, fontSize: 12, height: 1.3)),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return GlassCard(
+      key: const Key('family_connection_guide'),
+      margin: const EdgeInsets.only(bottom: 12),
+      borderColor: TC.indigo.withValues(alpha: 0.45),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 44,
+            height: 44,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: TC.indigo.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(Icons.qr_code_scanner_rounded, color: TC.cyan, size: 22),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(s.t('family.empty.title'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
+              const SizedBox(height: 3),
+              Text(s.t('family.empty.sub'), style: const TextStyle(color: TC.textMid, fontSize: 12.5, height: 1.3)),
+            ]),
+          ),
+        ]),
+        const Divider(height: 24, color: TC.outline),
+        _step(1, Icons.install_mobile_rounded, s.t('family.guide.step1.title'), s.t('family.guide.step1.sub')),
+        _step(2, Icons.hub_rounded, s.t('family.guide.step2.title'), s.t('family.guide.step2.sub')),
+        _step(3, Icons.notifications_active_rounded, s.t('family.guide.step3.title'), s.t('family.guide.step3.sub')),
+        const SizedBox(height: 4),
+        SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            key: const Key('family_guide_preview_report'),
+            onPressed: () => showXaiDrawer(
+              context,
+              report: ref.read(repositoryProvider).reportFor(
+                    DemoData.dadSessionCode,
+                    fallbackTranscript: DemoData.dadScamTranscript,
+                  ),
+            ),
+            icon: const Icon(Icons.fact_check_rounded, size: 17, color: TC.cyan),
+            label: Text(s.t('family.guide.preview'),
+                overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: TC.outline),
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
+        ),
+      ]),
+    );
   }
 }
 

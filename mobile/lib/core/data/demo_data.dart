@@ -13,30 +13,9 @@ class DemoData {
 
   static const dadSessionCode = 'TC-20261012-8871';
 
-  static List<FamilyMember> family() => [
-        const FamilyMember(
-          id: 'demo-mom',
-          relationship: 'MOTHER',
-          emoji: '👵',
-          displayName: Bi('媽媽的手機', "Mom's phone"),
-          shortName: Bi('媽媽', 'Mom'),
-          phone: '+886912000002',
-          status: MemberStatus.safe,
-        ),
-        const FamilyMember(
-          id: 'demo-dad',
-          relationship: 'FATHER',
-          emoji: '👴',
-          displayName: Bi('爸爸的手機', "Dad's phone"),
-          shortName: Bi('爸爸', 'Dad'),
-          phone: '+886912345456',
-          status: MemberStatus.danger,
-          lastEventCode: dadSessionCode,
-          lastEventSnippet: Bi('假冒地檢署要求資金監管', 'Demanding fund transfer to custody account'),
-        ),
-      ];
+  static List<FamilyMember> family() => const [];
 
-  static const metrics = Metrics24h(total: 3, byChannel: {'VOICE_CALL': 1, 'SMS': 1, 'WEB_LINK': 1});
+  static const metrics = Metrics24h(total: 2, byChannel: {'VOICE_CALL': 1, 'SMS': 1});
 
   static List<SessionSummary> sessions() {
     final now = DateTime.now();
@@ -55,13 +34,6 @@ class DemoData {
           snippet: const Bi('要求匯款、驗證碼或購買點數', 'Requesting money, codes or point cards'),
           intercepted: true,
           createdAt: now.subtract(const Duration(hours: 3))),
-      SessionSummary(
-          code: 'TC-20261012-6120',
-          channel: 'WEB_LINK',
-          score: 76.0,
-          snippet: const Bi('要求匯款、驗證碼或購買點數', 'Requesting money, codes or point cards'),
-          intercepted: true,
-          createdAt: now.subtract(const Duration(hours: 6))),
       SessionSummary(
           code: 'TC-20261012-5001',
           channel: 'VOICE_CALL',
