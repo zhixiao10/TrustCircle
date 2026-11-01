@@ -166,7 +166,7 @@ const Map<String, List<String>> kStrings = {
   'settings.language': ['語言', 'Language'],
   'settings.language.sub': ['介面與鑑識報告語言', 'App and forensic report language'],
   'settings.model': ['本機 AI 模型', 'On-device AI model'],
-  'settings.model.version': ['V61.6-Ordinal31 · INT8 量化', 'V61.6-Ordinal31 · INT8 quantized'],
+  'settings.model.version': ['V63-Ordinal31 · INT8 量化', 'V63-Ordinal31 · INT8 quantized'],
   'settings.model.autoUpdate': ['自動更新模型權重', 'Auto-update model weights'],
   'settings.model.check': ['檢查更新', 'Check for updates'],
   'settings.sensors': ['感測器與遙測', 'Sensors & telemetry'],

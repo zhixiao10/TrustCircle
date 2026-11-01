@@ -5,23 +5,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trustcircle/core/data/demo_data.dart';
 import 'package:trustcircle/features/family_shield/providers/family_shield_provider.dart';
-import 'package:trustcircle/features/on_device_ai/engine/onnx_v616_runner.dart';
+import 'package:trustcircle/features/on_device_ai/engine/onnx_v63_runner.dart';
 import 'package:trustcircle/features/on_device_ai/engine/trustnet_engine.dart';
 import 'package:trustcircle/features/xai_drawer/models/local_forensics.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('V61.6 Full 1 MB 500-Tree ONNX Model (assets/models/v616_champion_quantized.onnx) Execution', () {
+  group('V63 Full 1 MB 500-Tree ONNX Model (assets/models/v63_champion_quantized.onnx) Execution', () {
     final heuristic = HeuristicTrustNetEngine();
 
     test('parses 1 MB 500-tree TreeEnsembleRegressor ONNX model (30,500 nodes, 118,193 features) and runs inference', () async {
-      final onnxFile = File('assets/models/v616_champion_quantized.onnx');
-      expect(onnxFile.existsSync(), isTrue, reason: 'v616_champion_quantized.onnx must exist');
+      final onnxFile = File('assets/models/v63_champion_quantized.onnx');
+      expect(onnxFile.existsSync(), isTrue, reason: 'v63_champion_quantized.onnx must exist');
       final bytes = onnxFile.readAsBytesSync();
       expect(bytes.length, greaterThan(1000000), reason: 'Must be the full ~1.12 MB 500-tree ONNX model');
 
-      final onnxRunner = OnnxV616GraphRunner.fromBytes(bytes, heuristic);
+      final onnxRunner = OnnxV63GraphRunner.fromBytes(bytes, heuristic);
       expect(onnxRunner.numTrees, equals(500));
       expect(onnxRunner.numNodes, equals(30500));
       expect(onnxRunner.numLeaves, equals(15500));
@@ -41,7 +41,7 @@ void main() {
       final r1 = await onnxRunner.analyze(
         '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。',
       );
-      expect(r1.engine, contains('500Trees (v616_champion_quantized.onnx)'));
+      expect(r1.engine, contains('500Trees (v63_champion_quantized.onnx)'));
       expect(r1.score, greaterThanOrEqualTo(60.0));
       expect(r1.pPartialOrComplied, isNotNull);
       expect(r1.pComplied, isNotNull);
@@ -55,7 +55,7 @@ void main() {
       expect(r2.score, greaterThanOrEqualTo(60.0));
       expect(r2.isDanger, isTrue);
 
-      // 3. V61.6 English compliance utterance
+      // 3. V63 English compliance utterance
       final r3 = await onnxRunner.analyze(
         'I will verify the reference number and transfer the deposit to the official custody account right now.',
       );
@@ -89,7 +89,7 @@ void main() {
     });
   });
 
-  group('TrustNet V55/V61.6 128-dim Semantic & Compositional Engine', () {
+  group('TrustNet V55/V63 128-dim Semantic & Compositional Engine', () {
     final engine = HeuristicTrustNetEngine();
 
     test('produces 128-dim feature vector with compositional triad and n-gram hashes', () {
@@ -243,7 +243,7 @@ void main() {
   });
 
   group('TrustCircle_詐騙與安全簡訊測試資料_各25則 Benchmark (50 SMS)', () {
-    test('evaluates all 25 Scam SMS and 25 Safe SMS with 100% accuracy on V61.6 500-Tree ONNX Model', () async {
+    test('evaluates all 25 Scam SMS and 25 Safe SMS with 100% accuracy on V63 500-Tree ONNX Model', () async {
       final datasetFile = File('../TrustCircle_詐騙與安全簡訊測試資料_各25則.txt');
       expect(datasetFile.existsSync(), isTrue, reason: 'Dataset file must exist in repo root');
 
@@ -279,8 +279,8 @@ void main() {
       expect(safeSms.length, equals(25), reason: 'Should parse 25 safe SMS');
 
       final heuristic = HeuristicTrustNetEngine();
-      final onnxBytes = File('assets/models/v616_champion_quantized.onnx').readAsBytesSync();
-      final onnxRunner = OnnxV616GraphRunner.fromBytes(onnxBytes, heuristic);
+      final onnxBytes = File('assets/models/v63_champion_quantized.onnx').readAsBytesSync();
+      final onnxRunner = OnnxV63GraphRunner.fromBytes(onnxBytes, heuristic);
 
       var tp = 0;
       var fn = 0;

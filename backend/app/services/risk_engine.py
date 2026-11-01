@@ -1,4 +1,4 @@
-"""Fast-path scam risk engine (V61.6 Full 500-Tree ONNX -> `v616_champion_quantized.onnx` + Compositional Semantic & Smishing Analyzer).
+"""Fast-path scam risk engine (V63 Full 500-Tree ONNX -> `v63_champion_quantized.onnx` + Compositional Semantic & Smishing Analyzer).
 
 Combines:
 1. Adversarial Text & Obfuscated URL Canonicalization (normalizing variant CJK chars like `査->查`, `回復1->回覆1`,
@@ -7,8 +7,8 @@ Combines:
 3. Compositional Semantic Frame Triads:
    - Judicial Custody Triad: `[Asset] + [Relocation Action] + [Official/Safe Container]`
    - Structural Smishing Triad: `[Overdue/Fee/Amount/Deadline] + [Non-.gov.tw/Obfuscated URL or Link-Unlock Trick]`
-4. Full 118,193-dimensional feature vector evaluated by the 1 MB 500-tree `v616_champion_quantized.onnx`
-   (`ai.onnx.ml.TreeEnsembleRegressor` + Sigmoid + V61.6 Crossing Projection).
+4. Full 118,193-dimensional feature vector evaluated by the 1 MB 500-tree `v63_champion_quantized.onnx`
+   (`ai.onnx.ml.TreeEnsembleRegressor` + Sigmoid + V63 Crossing Projection).
 """
 from __future__ import annotations
 
@@ -190,7 +190,7 @@ _REASONS = {
     "SAFE": ("No scam indicators.", "未偵測到詐騙特徵"),
 }
 
-# Lazy ONNX Runtime session for the full 1 MB 500-tree `v616_champion_quantized.onnx`
+# Lazy ONNX Runtime session for the full 1 MB 500-tree `v63_champion_quantized.onnx`
 _ORT_SESSION = None
 _ORT_VOCAB_VIEWS: Optional[List[Dict[str, Tuple[int, float]]]] = None
 _ORT_LOADED = False
@@ -202,7 +202,7 @@ _NEG_WORDS = {
     "haven't", "wouldn't", "couldn't", "isn't", "wasn't", "shouldn't",
     "不", "不要", "不會", "沒有", "拒絕", "不用",
 }
-_V616_CUES = {
+_V63_CUES = {
     "transfer": re.compile(r"\b(?:pay\w*|paid|send\w*|sent|transfer\w*|wire\w*|deposit\w*|withdraw\w*|purchas\w*|bought|buy\w*)\b|匯款|轉帳|轉入|存入|放到|提領|領出|購買|繳納|繳費", re.I),
     "disclose": re.compile(r"\b(?:shar\w*|provid\w*|giv\w*|gave|enter\w*|typ\w*|tell|told|upload\w*|submit\w*|confirm\w*)\b|提供|輸入|告知|交給|回覆", re.I),
     "credential": re.compile(r"\b(?:password\w*|passcode\w*|otp|pin|code\w*|credential\w*|account\w*|address\w*|number\w*|detail\w*)\b|驗證碼|密碼|帳戶|帳號|保險箱|金庫", re.I),
@@ -252,11 +252,11 @@ def _get_ort_session():
     try:
         import onnxruntime as ort
         repo_root = Path(__file__).resolve().parents[3]
-        onnx_path = repo_root / "mobile" / "assets" / "models" / "v616_champion_quantized.onnx"
+        onnx_path = repo_root / "mobile" / "assets" / "models" / "v63_champion_quantized.onnx"
         if onnx_path.exists():
             _ORT_SESSION = ort.InferenceSession(str(onnx_path), providers=["CPUExecutionProvider"])
             meta = _ORT_SESSION.get_modelmeta().custom_metadata_map
-            tsv = meta.get("v616_active_vocab_tsv", "")
+            tsv = meta.get("v63_active_vocab_tsv", "")
             views: List[Dict[str, Tuple[int, float]]] = [{} for _ in range(11)]
             for line in tsv.splitlines():
                 parts = line.split("\t")
@@ -370,7 +370,7 @@ def extract_feature_vector(raw_text: str) -> List[float]:
 
 
 def _action_score(text: str) -> float:
-    counts = {name: len(p.findall(text)) for name, p in _V616_CUES.items()}
+    counts = {name: len(p.findall(text)) for name, p in _V63_CUES.items()}
     neg_cnt = sum(1 for w in _TOKEN_RX.findall(text.casefold()) if w in _NEG_WORDS)
     return (
         2.0 * (counts["transfer"] + counts["disclose"] + counts["digital"] + counts["refuse"])
@@ -393,7 +393,7 @@ def _scoped(text: str) -> str:
 
 
 def _cue_values(text: str) -> List[float]:
-    counts = [float(len(p.findall(text))) for p in _V616_CUES.values()]
+    counts = [float(len(p.findall(text))) for p in _V63_CUES.values()]
     neg_cnt = float(sum(1 for w in _TOKEN_RX.findall(text.casefold()) if w in _NEG_WORDS))
     digits_cnt = float(sum(1 for c in text if c.isdigit()))
     return counts + [
@@ -406,8 +406,8 @@ def _cue_values(text: str) -> List[float]:
     ]
 
 
-def extract_v616_full_features(raw_text: str):
-    """Build the 118,193-dimensional float32 input vector for the 1 MB 500-tree V61.6 ONNX model."""
+def extract_v63_full_features(raw_text: str):
+    """Build the 118,193-dimensional float32 input vector for the 1 MB 500-tree V63 ONNX model."""
     import numpy as np
 
     vec = np.zeros(118193, dtype=np.float32)
@@ -497,10 +497,10 @@ def extract_v616_full_features(raw_text: str):
     negated = np.zeros(14, dtype=np.float32)
     conditional = np.zeros(14, dtype=np.float32)
     for seg in segs:
-        c_arr = np.array([len(p.findall(seg)) for p in _V616_CUES.values()], dtype=np.float32)
+        c_arr = np.array([len(p.findall(seg)) for p in _V63_CUES.values()], dtype=np.float32)
         if any(w in _NEG_WORDS for w in _TOKEN_RX.findall(seg.casefold())):
             negated += c_arr
-        if _V616_CUES["conditional"].search(seg):
+        if _V63_CUES["conditional"].search(seg):
             conditional += c_arr
     role_stats = [1.0, float(len(norm_text)), 1.0, float(len(norm_text)), 0.0, 0.0]
     ev_score = _action_score(victim[-1])
@@ -578,7 +578,7 @@ def extract_v616_full_features(raw_text: str):
 
 
 def score_from_probability(p: float) -> float:
-    """Piecewise-linear mapping of V55/V61.6 probability [0, 1] to UI [0, 100] scale (spec Section II)."""
+    """Piecewise-linear mapping of V55/V63 probability [0, 1] to UI [0, 100] scale (spec Section II)."""
     p = max(0.0, min(1.0, p))
     if p < 0.28:
         return p / 0.28 * 29.9
@@ -599,7 +599,7 @@ class RiskResult:
     reason: Dict[str, str] = field(default_factory=dict)
     inference_latency_ms: float = 0.0
     model_probability: Optional[float] = None
-    engine: str = "V61.6-Ordinal31-500Trees (v616_champion_quantized.onnx)"
+    engine: str = "V63-Ordinal31-500Trees (v63_champion_quantized.onnx)"
 
     def to_dict(self) -> dict:
         return {
@@ -625,7 +625,7 @@ def classify(score: float) -> tuple[str, str, str]:
 
 
 def analyze_text(raw_text: str) -> RiskResult:
-    """Score a transcript/SMS/URL snippet on the 0-100 UI scale using V61.6 500-Tree ONNX + Semantic/Smishing Frames."""
+    """Score a transcript/SMS/URL snippet on the 0-100 UI scale using V63 500-Tree ONNX + Semantic/Smishing Frames."""
     start = time.perf_counter()
     text = normalize_adversarial_text(raw_text)
     categories: Dict[str, List[str]] = {}
@@ -703,16 +703,16 @@ def analyze_text(raw_text: str) -> RiskResult:
     # Evaluate the full 1 MB 500-tree ONNX model (`TreeEnsembleRegressor`) on the 118,193-dim feature vector
     ort_sess = _get_ort_session()
     model_prob: Optional[float] = None
-    engine_name = "TrustNet-V61.6-Semantic-Hybrid"
+    engine_name = "TrustNet-V63-Semantic-Hybrid"
     if ort_sess is not None:
         try:
-            feat = extract_v616_full_features(raw_text).reshape(1, 118193)
+            feat = extract_v63_full_features(raw_text).reshape(1, 118193)
             raw_p = float(ort_sess.run(None, {"input": feat})[0][0][0])
             model_prob = round(raw_p, 4)
             onnx_score = score_from_probability(raw_p)
             blended = onnx_score * 0.65 + heuristic_score * 0.35
             score = round(min(100.0, max(heuristic_score, blended)), 1) if matches else round(min(28.0, onnx_score), 1)
-            engine_name = "V61.6-Ordinal31-500Trees (v616_champion_quantized.onnx)"
+            engine_name = "V63-Ordinal31-500Trees (v63_champion_quantized.onnx)"
         except Exception:
             score = heuristic_score
     else:

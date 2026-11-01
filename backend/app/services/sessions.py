@@ -83,7 +83,7 @@ def build_payload(db: Session, sess: DetectionSession) -> Dict[str, Any]:
             "app_name": "TrustCircle",
             "version": f"v{config.APP_VERSION}",
             "mobile_framework": "Flutter 3.24+ (Dart 3.5+)",
-            "edge_model": "V61.6-Ordinal31-INT8 (v616_champion_quantized.onnx)",
+            "edge_model": "V63-Ordinal31-INT8 (v63_champion_quantized.onnx)",
             "cloud_xai_model": "yentinglin/Llama-3-Taiwan-70B-Instruct (HuggingFace)",
             "active_language": user.preferred_language.replace("-", "_"),
         },

@@ -5,7 +5,7 @@ import 'lexicon.dart';
 import 'trustnet_factory_stub.dart'
     if (dart.library.ffi) 'trustnet_factory_io.dart' as platform;
 
-/// Contract for the on-device fast-path model (V61.6 -> v55_champion_quantized.onnx).
+/// Contract for the on-device fast-path model (V63 -> v55_champion_quantized.onnx).
 abstract class TrustNetEngine {
   String get name;
   Future<DetectionResult> analyze(String text);
@@ -13,8 +13,8 @@ abstract class TrustNetEngine {
 }
 
 /// Creates the best engine for the current platform:
-/// Loads `assets/models/v55_champion_quantized.onnx` (distilled from V61.6 OrdinalLGBM)
-/// via ONNX Runtime / ONNX V61.6 Graph Runner, falling back to the lexicon engine only if the asset is missing.
+/// Loads `assets/models/v55_champion_quantized.onnx` (distilled from V63 OrdinalLGBM)
+/// via ONNX Runtime / ONNX V63 Graph Runner, falling back to the lexicon engine only if the asset is missing.
 Future<TrustNetEngine> createTrustNetEngine() async {
   final fallback = HeuristicTrustNetEngine();
   return platform.createPlatformEngine(fallback);
@@ -22,7 +22,7 @@ Future<TrustNetEngine> createTrustNetEngine() async {
 
 typedef _Compiled = (RegExp, LexEntry);
 
-/// Deterministic, explainable fast-path scorer & 128-dim feature extractor for the V61.6 ONNX graph.
+/// Deterministic, explainable fast-path scorer & 128-dim feature extractor for the V63 ONNX graph.
 class HeuristicTrustNetEngine implements TrustNetEngine {
   HeuristicTrustNetEngine()
       : _compiled = [
@@ -123,7 +123,7 @@ class HeuristicTrustNetEngine implements TrustNetEngine {
   );
 
   @override
-  String get name => 'TrustNet-V61.6-Semantic-Hybrid';
+  String get name => 'TrustNet-V63-Semantic-Hybrid';
 
   static const _snippets = {
     'CUSTODY': ('Demanding fund transfer to custody account', '假冒地檢署要求資金監管'),
@@ -327,7 +327,7 @@ class HeuristicTrustNetEngine implements TrustNetEngine {
     return out;
   }
 
-  /// Builds a [DetectionResult]; [scoreOverride] lets the V61.6 ONNX path inject the model score and ordinal heads.
+  /// Builds a [DetectionResult]; [scoreOverride] lets the V63 ONNX path inject the model score and ordinal heads.
   DetectionResult explain(
     String text, {
     double? scoreOverride,

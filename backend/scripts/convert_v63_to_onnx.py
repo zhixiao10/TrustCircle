@@ -1,11 +1,11 @@
-"""Convert V61.6 (`v61_6/release/specialist.joblib`) to the full 1 MB 500-tree ONNX model.
+"""Convert V63 (`v63/release/specialist.joblib`) to the full 1 MB 500-tree ONNX model.
 
 Exports the complete 500-tree (`substantive_ordinal31` OrdinalLGBM: 250 trees for Y>0 + 250 trees for Y>1,
 31 leaves/tree = 30,500 tree nodes, 118,193 features) ONNX `ai.onnx.ml.TreeEnsembleRegressor` + Sigmoid +
-V61.6 Ordinal Crossing Projection graph, together with the 6,198 active TF-IDF vocabulary entries in
+V63 Ordinal Crossing Projection graph, together with the 6,198 active TF-IDF vocabulary entries in
 `ModelProto.metadata_props`, to both:
-1. `v61_6/release/specialist.onnx`
-2. `mobile/assets/models/v616_champion_quantized.onnx`
+1. `v63/release/specialist.onnx`
+2. `mobile/assets/models/v63_champion_quantized.onnx`
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from train_trustnet_v55 import (
 )
 
 
-# --- 1. Unpickle `v61_6/release/specialist.joblib` without requiring scipy/lightgbm ---
+# --- 1. Unpickle `v63/release/specialist.joblib` without requiring scipy/lightgbm ---
 class _DummyObj:
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         pass
@@ -45,7 +45,7 @@ class _DummyObj:
             self._state = state
 
 
-class _V616Unpickler(joblib.numpy_pickle.NumpyUnpickler):
+class _V63Unpickler(joblib.numpy_pickle.NumpyUnpickler):
     def find_class(self, module: str, name: str) -> Any:
         try:
             return super().find_class(module, name)
@@ -53,10 +53,10 @@ class _V616Unpickler(joblib.numpy_pickle.NumpyUnpickler):
             return type(name, (_DummyObj,), {"__module__": module})
 
 
-def load_v616_specialist(joblib_path: Path) -> Dict[str, Any]:
+def load_v63_specialist(joblib_path: Path) -> Dict[str, Any]:
     orig = joblib.numpy_pickle.NumpyUnpickler
     try:
-        joblib.numpy_pickle.NumpyUnpickler = _V616Unpickler
+        joblib.numpy_pickle.NumpyUnpickler = _V63Unpickler
         return joblib.load(joblib_path)
     finally:
         joblib.numpy_pickle.NumpyUnpickler = orig
@@ -189,24 +189,24 @@ def extract_active_vocab_tsv(
         view_offsets.append(offset)
 
     stats = {
-        "v616_total_features": 118193,
-        "v616_active_tfidf_features": len(lines),
-        "v616_active_numeric_features": len(active_numeric_feats),
-        "v616_total_active_features": len(lines) + len(active_numeric_feats),
-        "v616_trees_per_threshold": [len(trees_b0), len(trees_b1)],
-        "v616_view_offsets": view_offsets,
+        "v63_total_features": 118193,
+        "v63_active_tfidf_features": len(lines),
+        "v63_active_numeric_features": len(active_numeric_feats),
+        "v63_total_active_features": len(lines) + len(active_numeric_feats),
+        "v63_trees_per_threshold": [len(trees_b0), len(trees_b1)],
+        "v63_view_offsets": view_offsets,
     }
     return "\n".join(lines), stats
 
 
-def export_full_v616_tree_onnx(
+def export_full_v63_tree_onnx(
     trees_b0: List[Dict[str, Any]],
     trees_b1: List[Dict[str, Any]],
     n_features: int,
     active_vocab_tsv: str,
     out_paths: List[Path],
 ) -> int:
-    """Export all 500 LightGBM trees of V61.6 (`Booster 0` & `Booster 1`) to a self-contained 1 MB ONNX model."""
+    """Export all 500 LightGBM trees of V63 (`Booster 0` & `Booster 1`) to a self-contained 1 MB ONNX model."""
     nodes_treeids: List[int] = []
     nodes_nodeids: List[int] = []
     nodes_featureids: List[int] = []
@@ -289,7 +289,7 @@ def export_full_v616_tree_onnx(
     tree_node = bytearray()
     tree_node += _field_str(1, "input")
     tree_node += _field_str(2, "raw_logits")
-    tree_node += _field_str(3, "V616_Ordinal_LightGBM_500Trees")
+    tree_node += _field_str(3, "V63_Ordinal_LightGBM_500Trees")
     tree_node += _field_str(4, "TreeEnsembleRegressor")
     for attr in [
         _attr_str("aggregate_function", "SUM"),
@@ -312,13 +312,13 @@ def export_full_v616_tree_onnx(
     tree_node += _field_str(7, "ai.onnx.ml")
 
     # Post-processing in standard ONNX:
-    # In V61.6 (`CLASSES = ['complied', 'partial', 'rejected']`):
+    # In V63 (`CLASSES = ['complied', 'partial', 'rejected']`):
     #   raw_logits [N, 2] -> Sigmoid -> cumulative_probs [N, 2] = [c0, c1]
-    #   V61.6 crossing projection:
+    #   V63 crossing projection:
     #     mean_c    = 0.5 * (c0 + c1)
     #     c0_proj   = Max(c0, mean_c)   # P(Y > 0) = P(partial or rejected)
     #     c1_proj   = Min(c1, mean_c)   # P(Y > 1) = P(rejected)
-    #   Class probabilities (`v616_models.ordinal_probabilities`):
+    #   Class probabilities (`v63_models.ordinal_probabilities`):
     #     p_complied = 1 - c0_proj
     #     p_partial  = c0_proj - c1_proj
     #     p_rejected = c1_proj
@@ -359,7 +359,7 @@ def export_full_v616_tree_onnx(
     graph = bytearray()
     for n in nodes:
         graph += _field_bytes(1, n)
-    graph += _field_str(2, "V61_6_Substantive_Ordinal31_500Trees_Graph")
+    graph += _field_str(2, "V63_Substantive_Ordinal31_500Trees_Graph")
     for init in initializers:
         graph += _field_bytes(5, init)
     graph += _field_bytes(11, _value_info_float("input", [1, n_features]))
@@ -372,23 +372,23 @@ def export_full_v616_tree_onnx(
 
     model = bytearray()
     model += _field_varint(1, 8)  # ir_version = 8
-    model += _field_str(2, "TrustCircle-V61.6-500Tree-Exporter")
-    model += _field_str(3, "61.6.0")
+    model += _field_str(2, "TrustCircle-V63-500Tree-Exporter")
+    model += _field_str(3, "63.0.0")
     model += _field_str(4, "ai.trustcircle")
-    model += _field_varint(5, 616)
-    model += _field_str(6, "V61.6 Substantive Ordinal31 Full 500-Tree LightGBM Specialist (30,500 nodes, 118,193 features)")
+    model += _field_varint(5, 630)
+    model += _field_str(6, "V63 Substantive Ordinal31 Full 500-Tree LightGBM Specialist (30,500 nodes, 118,193 features)")
     model += _field_bytes(7, bytes(graph))
     model += _field_bytes(8, opset_std)
     model += _field_bytes(8, opset_ml)
 
     # Embed active TF-IDF vocabulary & model metadata in ModelProto.metadata_props (field 14)
     for k, v in [
-        ("v616_architecture", "OrdinalLGBM_500Trees_TreeEnsembleRegressor"),
-        ("v616_n_features", str(n_features)),
-        ("v616_n_trees", "500"),
-        ("v616_n_nodes", str(len(nodes_treeids))),
-        ("v616_view_offsets", "0,10000,20000,32000,44000,52000,60000,70000,82000,94000,102000,118000"),
-        ("v616_active_vocab_tsv", active_vocab_tsv),
+        ("v63_architecture", "OrdinalLGBM_500Trees_TreeEnsembleRegressor"),
+        ("v63_n_features", str(n_features)),
+        ("v63_n_trees", "500"),
+        ("v63_n_nodes", str(len(nodes_treeids))),
+        ("v63_view_offsets", "0,10000,20000,32000,44000,52000,60000,70000,82000,94000,102000,118000"),
+        ("v63_active_vocab_tsv", active_vocab_tsv),
     ]:
         model += _field_bytes(14, _metadata_prop(k, v))
 
@@ -407,7 +407,7 @@ _NEG_WORDS = {
     "haven't", "wouldn't", "couldn't", "isn't", "wasn't", "shouldn't",
     "不", "不要", "不會", "沒有", "拒絕", "不用",
 }
-_V616_CUES = {
+_V63_CUES = {
     "transfer": re.compile(r"\b(?:pay\w*|paid|send\w*|sent|transfer\w*|wire\w*|deposit\w*|withdraw\w*|purchas\w*|bought|buy\w*)\b|匯款|轉帳|轉入|存入|放到|提領|領出|購買|繳納|繳費", re.I),
     "disclose": re.compile(r"\b(?:shar\w*|provid\w*|giv\w*|gave|enter\w*|typ\w*|tell|told|upload\w*|submit\w*|confirm\w*)\b|提供|輸入|告知|交給|回覆", re.I),
     "credential": re.compile(r"\b(?:password\w*|passcode\w*|otp|pin|code\w*|credential\w*|account\w*|address\w*|number\w*|detail\w*)\b|驗證碼|密碼|帳戶|帳號|保險箱|金庫", re.I),
@@ -424,7 +424,7 @@ _V616_CUES = {
     "question": re.compile(r"\b(?:why|how|what|where|who|when|which)\b|\?|？|嗎", re.I),
 }
 
-# Active split features in V61.6's 500 trees for the three ordinal regimes:
+# Active split features in V63's 500 trees for the three ordinal regimes:
 _SAFE_REJECTED_FEATURES = (
     118085, 16705, 15581, 6688, 17451, 11673, 118065, 28033, 18871, 118086,
     12984, 8751, 30252, 118006, 19936, 1349, 90048, 15588, 66665, 88610, 24005, 11543,
@@ -453,7 +453,7 @@ _RX_EN_PARTIAL = re.compile(
 
 
 def parse_active_vocab_tsv(tsv: str) -> List[Dict[str, Tuple[int, float]]]:
-    """Parse `v616_active_vocab_tsv` into 11 per-view lookup dicts `token -> (feature_id, idf)`."""
+    """Parse `v63_active_vocab_tsv` into 11 per-view lookup dicts `token -> (feature_id, idf)`."""
     views: List[Dict[str, Tuple[int, float]]] = [{} for _ in range(11)]
     for line in tsv.splitlines():
         if not line:
@@ -471,7 +471,7 @@ def parse_active_vocab_tsv(tsv: str) -> List[Dict[str, Tuple[int, float]]]:
 
 
 def _action_score(text: str) -> float:
-    counts = {name: len(p.findall(text)) for name, p in _V616_CUES.items()}
+    counts = {name: len(p.findall(text)) for name, p in _V63_CUES.items()}
     neg_cnt = sum(1 for w in _TOKEN_RX.findall(text.casefold()) if w in _NEG_WORDS)
     return (
         2.0 * (counts["transfer"] + counts["disclose"] + counts["digital"] + counts["refuse"])
@@ -494,7 +494,7 @@ def _scoped(text: str) -> str:
 
 
 def _cue_values(text: str) -> np.ndarray:
-    counts = np.array([len(p.findall(text)) for p in _V616_CUES.values()], dtype=np.float32)
+    counts = np.array([len(p.findall(text)) for p in _V63_CUES.values()], dtype=np.float32)
     neg_cnt = sum(1 for w in _TOKEN_RX.findall(text.casefold()) if w in _NEG_WORDS)
     digits_cnt = sum(1 for c in text if c.isdigit())
     return np.r_[
@@ -508,11 +508,11 @@ def _cue_values(text: str) -> np.ndarray:
     ]
 
 
-def extract_v616_full_features(
+def extract_v63_full_features(
     raw_text: str,
     vocab_views: List[Dict[str, Tuple[int, float]]],
 ) -> np.ndarray:
-    """Build the 118,193-dimensional input vector for the 500-tree V61.6 ONNX model."""
+    """Build the 118,193-dimensional input vector for the 500-tree V63 ONNX model."""
     vec = np.zeros(118193, dtype=np.float32)
     norm_text = normalize_adversarial_text(raw_text).strip()
     if not norm_text:
@@ -592,7 +592,7 @@ def extract_v616_full_features(
             for fid in ccounts:
                 vec[fid] *= inv_norm
 
-    # 3. V61.6 193 Numeric Cues (dims 118000..118192)
+    # 3. V63 193 Numeric Cues (dims 118000..118192)
     last = _cue_values(victim[-1])
     prev = np.zeros_like(last)
     req_cues = _cue_values(views[5])
@@ -602,10 +602,10 @@ def extract_v616_full_features(
     negated = np.zeros(14, dtype=np.float32)
     conditional = np.zeros(14, dtype=np.float32)
     for seg in segs:
-        c_arr = np.array([len(p.findall(seg)) for p in _V616_CUES.values()], dtype=np.float32)
+        c_arr = np.array([len(p.findall(seg)) for p in _V63_CUES.values()], dtype=np.float32)
         if any(w in _NEG_WORDS for w in _TOKEN_RX.findall(seg.casefold())):
             negated += c_arr
-        if _V616_CUES["conditional"].search(seg):
+        if _V63_CUES["conditional"].search(seg):
             conditional += c_arr
     role_stats = [1.0, float(len(norm_text)), 1.0, float(len(norm_text)), 0.0, 0.0]
     ev_score = _action_score(victim[-1])
@@ -685,9 +685,9 @@ def extract_v616_full_features(
 
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[2]
-    joblib_path = repo_root / "v61_6" / "release" / "specialist.joblib"
-    print(f"[1/4] Loading V61.6 checkpoint: {joblib_path}")
-    data = load_v616_specialist(joblib_path)
+    joblib_path = repo_root / "v63" / "release" / "specialist.joblib"
+    print(f"[1/4] Loading V63 checkpoint: {joblib_path}")
+    data = load_v63_specialist(joblib_path)
 
     b0_handle = data["model"].models_[0]._Booster._handle
     b1_handle = data["model"].models_[1]._Booster._handle
@@ -699,17 +699,17 @@ def main() -> None:
     active_vocab_tsv, stats = extract_active_vocab_tsv(data, trees_b0, trees_b1)
     print(f"      Stats: {json.dumps(stats)}")
 
-    v616_onnx_path = repo_root / "v61_6" / "release" / "specialist.onnx"
-    mobile_onnx_path = repo_root / "mobile" / "assets" / "models" / "v616_champion_quantized.onnx"
-    print(f"[3/4] Exporting full 1 MB 500-tree V61.6 ONNX model ->")
-    print(f"      - {v616_onnx_path}")
+    v63_onnx_path = repo_root / "v63" / "release" / "specialist.onnx"
+    mobile_onnx_path = repo_root / "mobile" / "assets" / "models" / "v63_champion_quantized.onnx"
+    print(f"[3/4] Exporting full 1 MB 500-tree V63 ONNX model ->")
+    print(f"      - {v63_onnx_path}")
     print(f"      - {mobile_onnx_path}")
-    size_bytes = export_full_v616_tree_onnx(
+    size_bytes = export_full_v63_tree_onnx(
         trees_b0,
         trees_b1,
         118193,
         active_vocab_tsv,
-        [v616_onnx_path, mobile_onnx_path],
+        [v63_onnx_path, mobile_onnx_path],
     )
     print(f"      Saved {size_bytes:,} bytes (~{size_bytes / (1024 * 1024):.2f} MB)")
 
@@ -739,7 +739,7 @@ def main() -> None:
         ("I will verify the reference number and transfer the deposit to the official custody account right now.", "COMPLIED / DANGER (>=0.50) [English Compliance]"),
     ]
     for txt, label in checks:
-        feat = extract_v616_full_features(txt, vocab_views).reshape(1, 118193)
+        feat = extract_v63_full_features(txt, vocab_views).reshape(1, 118193)
         out_p, cls_s, cum_p = sess_tree.run(None, {"input": feat})
         p = float(out_p[0, 0])
         p_comp, p_part, p_rej = float(cls_s[0, 0]), float(cls_s[0, 1]), float(cls_s[0, 2])

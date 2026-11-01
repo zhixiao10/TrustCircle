@@ -1,4 +1,4 @@
-"""Train and export the TrustNet V55 / V61.6 INT8/FP32 ONNX neural network model.
+"""Train and export the TrustNet V55 / V63 INT8/FP32 ONNX neural network model.
 
 Architecture:
   Input:  "input" float32[1, 128]

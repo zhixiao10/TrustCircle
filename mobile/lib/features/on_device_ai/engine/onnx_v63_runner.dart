@@ -7,11 +7,11 @@ import 'package:flutter/services.dart';
 import '../models/detection_result.dart';
 import 'trustnet_engine.dart';
 
-const String kV616OnnxAssetPath = 'assets/models/v616_champion_quantized.onnx';
+const String kV63OnnxAssetPath = 'assets/models/v63_champion_quantized.onnx';
 
-/// Output of the V61.6 Full 500-Tree Two-Threshold Ordinal ONNX graph (`v616_champion_quantized.onnx`).
-class V616OrdinalOutput {
-  const V616OrdinalOutput({
+/// Output of the V63 Full 500-Tree Two-Threshold Ordinal ONNX graph (`v63_champion_quantized.onnx`).
+class V63OrdinalOutput {
+  const V63OrdinalOutput({
     required this.probability,
     required this.pPartialOrComplied,
     required this.pComplied,
@@ -27,13 +27,13 @@ class V616OrdinalOutput {
   /// Probability of `PARTIAL` or `COMPLIED`: `1 - P(Y > 1) = pComplied + pPartial`.
   final double pPartialOrComplied;
 
-  /// V61.6 Class 0 (`complied`): `1 - c0Proj`.
+  /// V63 Class 0 (`complied`): `1 - c0Proj`.
   final double pComplied;
 
-  /// V61.6 Class 1 (`partial`): `c0Proj - c1Proj`.
+  /// V63 Class 1 (`partial`): `c0Proj - c1Proj`.
   final double pPartial;
 
-  /// V61.6 Class 2 (`rejected`): `c1Proj`.
+  /// V63 Class 2 (`rejected`): `c1Proj`.
   final double pRejected;
 
   /// Projected cumulative threshold 0: $P(Y > 0) = P(\text{partial or rejected})$.
@@ -44,14 +44,14 @@ class V616OrdinalOutput {
 }
 
 /// Pure-Dart ONNX `ModelProto` loader and full 500-tree `ai.onnx.ml.TreeEnsembleRegressor`
-/// + Sigmoid + V61.6 Crossing Projection graph executor for
-/// `assets/models/v616_champion_quantized.onnx` (1.12 MB, 500 trees, 30,500 tree nodes, 118,193 features).
+/// + Sigmoid + V63 Crossing Projection graph executor for
+/// `assets/models/v63_champion_quantized.onnx` (1.12 MB, 500 trees, 30,500 tree nodes, 118,193 features).
 ///
 /// Works identically across Flutter Web (Chrome), Windows, Android, iOS, and unit tests
 /// by parsing the `TreeEnsembleRegressor` attributes, graph initializers, and 6,198 active TF-IDF
 /// vocabulary entries directly from the binary `.onnx` asset.
-class OnnxV616GraphRunner implements TrustNetEngine {
-  OnnxV616GraphRunner._(
+class OnnxV63GraphRunner implements TrustNetEngine {
+  OnnxV63GraphRunner._(
     this._explainer,
     this.numTrees,
     this.numNodes,
@@ -84,7 +84,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
   /// Total number of leaf nodes across all 500 trees (15,500 = 31 leaves/tree * 500 trees).
   final int numLeaves;
 
-  /// Input feature dimension of the V61.6 specialist (118,193 = 118,000 TF-IDF + 193 numeric cues).
+  /// Input feature dimension of the V63 specialist (118,193 = 118,000 TF-IDF + 193 numeric cues).
   final int numFeatures;
 
   /// Number of active TF-IDF vocabulary entries embedded in the `.onnx` model (6,198).
@@ -103,12 +103,12 @@ class OnnxV616GraphRunner implements TrustNetEngine {
   final double _wPart;
 
   @override
-  String get name => 'V61.6-Ordinal31-500Trees (v616_champion_quantized.onnx)';
+  String get name => 'V63-Ordinal31-500Trees (v63_champion_quantized.onnx)';
 
-  /// Loads and parses `assets/models/v616_champion_quantized.onnx` (1 MB 500-tree ONNX model) from Flutter's asset bundle.
-  static Future<OnnxV616GraphRunner> fromAsset(
+  /// Loads and parses `assets/models/v63_champion_quantized.onnx` (1 MB 500-tree ONNX model) from Flutter's asset bundle.
+  static Future<OnnxV63GraphRunner> fromAsset(
     HeuristicTrustNetEngine explainer, {
-    String assetPath = kV616OnnxAssetPath,
+    String assetPath = kV63OnnxAssetPath,
   }) async {
     final byteData = await rootBundle.load(assetPath);
     final bytes = byteData.buffer.asUint8List(byteData.offsetInBytes, byteData.lengthInBytes);
@@ -116,7 +116,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
   }
 
   /// Parses an ONNX `ModelProto` binary buffer containing `ai.onnx.ml.TreeEnsembleRegressor` (500 trees).
-  static OnnxV616GraphRunner fromBytes(
+  static OnnxV63GraphRunner fromBytes(
     Uint8List bytes,
     HeuristicTrustNetEngine explainer,
   ) {
@@ -124,7 +124,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
     final treeAttrs = parsed.treeAttrs;
     if (treeAttrs == null) {
       throw const FormatException(
-        'Missing required ai.onnx.ml.TreeEnsembleRegressor node in $kV616OnnxAssetPath',
+        'Missing required ai.onnx.ml.TreeEnsembleRegressor node in $kV63OnnxAssetPath',
       );
     }
 
@@ -154,7 +154,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
         targetIds == null ||
         targetWeights == null) {
       throw FormatException(
-        'Incomplete TreeEnsembleRegressor attributes in $kV616OnnxAssetPath '
+        'Incomplete TreeEnsembleRegressor attributes in $kV63OnnxAssetPath '
         '(ints: ${treeAttrs.ints.keys.toList()}, floats: ${treeAttrs.floats.keys.toList()})',
       );
     }
@@ -205,13 +205,13 @@ class OnnxV616GraphRunner implements TrustNetEngine {
       }
     }
 
-    final vocabTsv = parsed.metadata['v616_active_vocab_tsv'] ?? '';
+    final vocabTsv = parsed.metadata['v63_active_vocab_tsv'] ?? '';
     final (vocabViews, vocabCount) = _parseActiveVocabTsv(vocabTsv);
-    final nFeatures = int.tryParse(parsed.metadata['v616_n_features'] ?? '') ?? kTotalFeatures;
+    final nFeatures = int.tryParse(parsed.metadata['v63_n_features'] ?? '') ?? kTotalFeatures;
     final wPartTensor = parsed.initializers['w_part'];
     final wPart = (wPartTensor != null && wPartTensor.isNotEmpty) ? wPartTensor[0] : 0.36;
 
-    return OnnxV616GraphRunner._(
+    return OnnxV63GraphRunner._(
       explainer,
       numTrees,
       totalNodes,
@@ -232,7 +232,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
     );
   }
 
-  // --- V61.6 Full 118,193-Dim Feature Extraction (11 TF-IDF Views + 193 Numeric Cues + Bilingual Bridge) ---
+  // --- V63 Full 118,193-Dim Feature Extraction (11 TF-IDF Views + 193 Numeric Cues + Bilingual Bridge) ---
 
   static final RegExp _rxToken = RegExp(r"[a-z]+(?:'[a-z]+)?|\d+|[.!?;,]", caseSensitive: false);
   static final RegExp _rxWord = RegExp(r'[a-z0-9_]{2,}', caseSensitive: false);
@@ -243,7 +243,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
     '不', '不要', '不會', '沒有', '拒絕', '不用',
   };
 
-  static final List<(String, RegExp)> _v616Cues = [
+  static final List<(String, RegExp)> _v63Cues = [
     (
       'transfer',
       RegExp(
@@ -369,7 +369,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
 
   static double _actionScore(String text) {
     final counts = <String, int>{
-      for (final (name, rx) in _v616Cues) name: rx.allMatches(text).length,
+      for (final (name, rx) in _v63Cues) name: rx.allMatches(text).length,
     };
     var negCnt = 0;
     for (final m in _rxToken.allMatches(text.toLowerCase())) {
@@ -404,8 +404,8 @@ class OnnxV616GraphRunner implements TrustNetEngine {
 
   static Float32List _cueValues(String text) {
     final out = Float32List(20);
-    for (var i = 0; i < _v616Cues.length; i++) {
-      out[i] = _v616Cues[i].$2.allMatches(text).length.toDouble();
+    for (var i = 0; i < _v63Cues.length; i++) {
+      out[i] = _v63Cues[i].$2.allMatches(text).length.toDouble();
     }
     final words = text.trim().isEmpty ? const <String>[] : text.trim().split(RegExp(r'\s+'));
     var qCnt = 0;
@@ -430,7 +430,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
     return out;
   }
 
-  /// Builds the full 118,193-dimensional float32 input vector expected by the 500-tree V61.6 ONNX graph.
+  /// Builds the full 118,193-dimensional float32 input vector expected by the 500-tree V63 ONNX graph.
   Float32List extractFullFeatureVector(String rawText) {
     final vec = Float32List(numFeatures);
     final normText = HeuristicTrustNetEngine.normalizeAdversarialText(rawText).trim();
@@ -534,7 +534,7 @@ class OnnxV616GraphRunner implements TrustNetEngine {
       }
     }
 
-    // 3. V61.6 193 Numeric Cues (dims 118000..118192)
+    // 3. V63 193 Numeric Cues (dims 118000..118192)
     final last = _cueValues(normText);
     final prev = Float32List(20);
     final reqCues = _cueValues(views[5]);
@@ -554,10 +554,10 @@ class OnnxV616GraphRunner implements TrustNetEngine {
           break;
         }
       }
-      final hasCond = _v616Cues[8].$2.hasMatch(seg);
+      final hasCond = _v63Cues[8].$2.hasMatch(seg);
       if (hasNeg || hasCond) {
         for (var c = 0; c < 14; c++) {
-          final cnt = _v616Cues[c].$2.allMatches(seg).length.toDouble();
+          final cnt = _v63Cues[c].$2.allMatches(seg).length.toDouble();
           if (hasNeg) negated[c] += cnt;
           if (hasCond) conditional[c] += cnt;
         }
@@ -663,8 +663,8 @@ class OnnxV616GraphRunner implements TrustNetEngine {
   }
 
   /// Executes all 500 LightGBM trees (`ai.onnx.ml.TreeEnsembleRegressor`) + Sigmoid +
-  /// V61.6 Crossing Projection on a 118,193-dim feature vector.
-  V616OrdinalOutput runGraph(List<double> features) {
+  /// V63 Crossing Projection on a 118,193-dim feature vector.
+  V63OrdinalOutput runGraph(List<double> features) {
     var logit0 = 0.0;
     var logit1 = 0.0;
     final featLen = features.length;
@@ -698,20 +698,20 @@ class OnnxV616GraphRunner implements TrustNetEngine {
     final c0 = 1.0 / (1.0 + math.exp(-logit0));
     final c1 = 1.0 / (1.0 + math.exp(-logit1));
 
-    // V61.6 OrdinalLGBM threshold crossing projection:
+    // V63 OrdinalLGBM threshold crossing projection:
     // Ensure P(Y > 0) >= P(Y > 1) via mean projection.
     final mean = 0.5 * (c0 + c1);
     final c0Proj = math.max(c0, mean).clamp(0.0, 1.0);
     final c1Proj = math.min(c1, mean).clamp(0.0, 1.0);
 
-    // V61.6 class order: CLASSES = ['complied', 'partial', 'rejected']
+    // V63 class order: CLASSES = ['complied', 'partial', 'rejected']
     final pComplied = (1.0 - c0Proj).clamp(0.0, 1.0);
     final pPartial = (c0Proj - c1Proj).clamp(0.0, 1.0);
     final pRejected = c1Proj.clamp(0.0, 1.0);
     final pPartialOrComplied = (1.0 - c1Proj).clamp(0.0, 1.0);
     final prob = (pComplied + _wPart * pPartial).clamp(0.0, 1.0);
 
-    return V616OrdinalOutput(
+    return V63OrdinalOutput(
       probability: prob,
       pPartialOrComplied: pPartialOrComplied,
       pComplied: pComplied,
