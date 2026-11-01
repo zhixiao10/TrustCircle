@@ -15,34 +15,9 @@ class DemoData {
 
   static List<FamilyMember> family() => const [];
 
-  static const metrics = Metrics24h(total: 2, byChannel: {'VOICE_CALL': 1, 'SMS': 1});
+  static const metrics = Metrics24h(total: 0, byChannel: {'VOICE_CALL': 0, 'SMS': 0});
 
-  static List<SessionSummary> sessions() {
-    final now = DateTime.now();
-    return [
-      SessionSummary(
-          code: dadSessionCode,
-          channel: 'VOICE_CALL',
-          score: 92.4,
-          snippet: const Bi('假冒地檢署要求資金監管', 'Demanding fund transfer to custody account'),
-          intercepted: true,
-          createdAt: now.subtract(const Duration(minutes: 18))),
-      SessionSummary(
-          code: 'TC-20261012-7742',
-          channel: 'SMS',
-          score: 81.0,
-          snippet: const Bi('要求匯款、驗證碼或購買點數', 'Requesting money, codes or point cards'),
-          intercepted: true,
-          createdAt: now.subtract(const Duration(hours: 3))),
-      SessionSummary(
-          code: 'TC-20261012-5001',
-          channel: 'VOICE_CALL',
-          score: 4.0,
-          snippet: const Bi('未偵測到詐騙特徵', 'No scam indicators detected'),
-          intercepted: false,
-          createdAt: now.subtract(const Duration(hours: 2))),
-    ];
-  }
+  static List<SessionSummary> sessions() => const [];
 
   static final _titleRx = RegExp(
       r'([陳林黃張李王吳劉蔡楊許鄭謝郭洪曾邱廖賴周徐蘇葉莊呂江何蕭羅高潘簡朱鍾游彭詹胡施沈余盧梁趙顏柯翁魏孫戴]\s*(?:檢察官|警官|偵查佐|書記官|主任|科長|專員)|檢察官|警官|書記官|專員)');

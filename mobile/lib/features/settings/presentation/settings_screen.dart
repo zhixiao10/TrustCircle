@@ -52,7 +52,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final locale = ref.watch(localeProvider);
     final st = ref.watch(settingsProvider);
     final ctl = ref.read(settingsProvider.notifier);
-    final engine = ref.watch(engineProvider);
 
     Widget section(String title, List<Widget> children) => Padding(
           padding: const EdgeInsets.only(bottom: 14),
@@ -112,8 +111,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(s.t('settings.model.version'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                if (engine.value != null)
-                  Text(engine.value!.name, style: const TextStyle(color: TC.textLow, fontSize: 12)),
               ]),
             ),
           ]),

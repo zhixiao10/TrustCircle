@@ -58,14 +58,57 @@ class TrustCircleRepository {
         DemoData.sessions,
       );
 
+  Future<void> deleteSession(String code) => _try((a) => a.deleteSession(code), () {});
+
+  Future<void> clearSessions() => _try((a) => a.clearSessions(AppConstants.guardianId), () {});
+
+  /// Builds a local multi-agent forensic report synchronously from [transcript] and [risk].
+  XaiReport buildLocalReport(String transcript, DetectionResult risk, {String? sessionCode}) {
+    final heuristic = HeuristicTrustNetEngine();
+    final r = LocalForensics.build(transcript, risk, analyzeSentence: heuristic.explain);
+    if (sessionCode == null) return r;
+    return XaiReport(
+      engine: r.engine,
+      clcaStatus: r.clcaStatus,
+      clcaTarget: r.clcaTarget,
+      clcaTerms: r.clcaTerms,
+      fflaStatus: r.fflaStatus,
+      fflaActions: r.fflaActions,
+      fflaAccount: r.fflaAccount,
+      sebaStatus: r.sebaStatus,
+      sebaTactics: r.sebaTactics,
+      tilaUrgency: r.tilaUrgency,
+      tilaTone: r.tilaTone,
+      tilaAcoustic: r.tilaAcoustic,
+      tilaCoercion: r.tilaCoercion,
+      tilaMarkers: r.tilaMarkers,
+      timeline: r.timeline,
+      mitigation: r.mitigation,
+      sessionCode: sessionCode,
+      score: r.score,
+    );
+  }
+
   /// Loads the stored forensic report for a session, or builds one locally.
-  Future<XaiReport> reportFor(String code, {String? fallbackTranscript, DetectionResult? fallbackRisk}) async {
+  Future<XaiReport> reportFor(
+    String code, {
+    String? fallbackTranscript,
+    DetectionResult? fallbackRisk,
+    XaiReport? cachedReport,
+  }) async {
+    if (cachedReport != null) return cachedReport;
     XaiReport local() {
-      final transcript = fallbackTranscript ?? DemoData.dadScamTranscript;
+      final transcript = (fallbackTranscript != null && fallbackTranscript.isNotEmpty)
+          ? fallbackTranscript
+          : DemoData.dadScamTranscript;
       final heuristic = HeuristicTrustNetEngine();
-      return LocalForensics.build(transcript, fallbackRisk ?? heuristic.explain(transcript),
-          analyzeSentence: heuristic.explain);
+      return buildLocalReport(
+        transcript,
+        fallbackRisk ?? heuristic.explain(transcript),
+        sessionCode: code,
+      );
     }
+
     return _try((a) async => XaiReport.fromJson(await a.report(code)), local);
   }
 
@@ -76,8 +119,7 @@ class TrustCircleRepository {
     String channel = 'VOICE_CALL',
     String? sessionCode,
   }) async {
-    final heuristic = HeuristicTrustNetEngine();
-    XaiReport local() => LocalForensics.build(transcript, risk, analyzeSentence: heuristic.explain);
+    XaiReport local() => buildLocalReport(transcript, risk, sessionCode: sessionCode);
     return _try((a) async {
       final saved = await a.analyze(
         transcript: transcript,

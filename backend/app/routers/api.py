@@ -69,6 +69,23 @@ def list_sessions(user_id: uuid.UUID, limit: int = 50, db: Session = Depends(get
     return [svc.session_summary(r) for r in rows]
 
 
+@router.delete("/sessions/{code}")
+def delete_session(code: str, db: Session = Depends(get_db)):
+    sess = _session_or_404(db, code)
+    db.delete(sess)
+    db.commit()
+    return {"deleted": code}
+
+
+@router.delete("/sessions")
+def clear_sessions(user_id: uuid.UUID, db: Session = Depends(get_db)):
+    rows = db.scalars(select(DetectionSession).where(DetectionSession.user_id == user_id)).all()
+    for r in rows:
+        db.delete(r)
+    db.commit()
+    return {"deleted_count": len(rows)}
+
+
 @router.get("/metrics/24h")
 def metrics(user_id: uuid.UUID, db: Session = Depends(get_db)):
     return svc.metrics_24h(db, user_id)

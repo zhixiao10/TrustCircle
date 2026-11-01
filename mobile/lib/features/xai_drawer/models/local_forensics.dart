@@ -58,6 +58,9 @@ class LocalForensics {
 
   /// Dynamically generates mitigation steps based on the actual detected threats in [transcript] and [risk].
   static BiList buildMitigation(String transcript, DetectionResult risk, {String? detectedUrl, String? detectedAccount}) {
+    if (risk.score < 30.0) {
+      return const BiList([], []);
+    }
     final zh = <String>[];
     final en = <String>[];
 

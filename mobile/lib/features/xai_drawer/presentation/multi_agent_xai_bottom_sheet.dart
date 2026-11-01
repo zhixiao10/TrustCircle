@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/glass.dart';
+import '../../on_device_ai/models/detection_result.dart';
 import '../../overlay_hud/presentation/floating_shield_overlay_widget.dart' show launch165;
 import '../models/xai_report_model.dart';
 
@@ -100,11 +101,24 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
         _ => TC.safe,
       };
 
+  bool _isSafeReport(XaiReport r) {
+    if (r.score != null) {
+      return r.score! < RiskThresholds.suspicious;
+    }
+    return r.clcaStatus == 'SAFE' &&
+        r.fflaStatus == 'SAFE' &&
+        r.sebaStatus == 'SAFE' &&
+        r.tilaUrgency < 0.5;
+  }
+
   Widget _body(ScrollController c, XaiReport r, S s) {
     final l = _locale;
     String none() => s.t('xai.none');
     final tilaColor =
         r.tilaUrgency >= 0.8 ? TC.danger : (r.tilaUrgency >= 0.5 ? const Color(0xFFFF9100) : TC.safe);
+    final isSafe = _isSafeReport(r);
+    final mitigationSteps = r.mitigation.of(l);
+
     return ListView(
       controller: c,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -186,38 +200,42 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
           _sectionTitle('🚩  ${s.t('xai.timeline')}'),
           for (final e in r.timeline) _TimelineTile(entry: e, locale: l, originalLabel: s.t('xai.original')),
         ],
-        _sectionTitle('🧭  ${s.t('xai.mitigation')}'),
-        GlassCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            for (var i = 0; i < r.mitigation.of(l).length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Container(
-                    width: 22,
-                    height: 22,
-                    alignment: Alignment.center,
-                    margin: const EdgeInsets.only(right: 10, top: 1),
-                    decoration: const BoxDecoration(gradient: TC.brandGradient, shape: BoxShape.circle),
-                    child: Text('${i + 1}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                  ),
-                  Expanded(child: Text(r.mitigation.of(l)[i], style: const TextStyle(height: 1.4))),
-                ]),
-              ),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: launch165,
-          icon: const Icon(Icons.call_rounded),
-          label: Text(s.t('xai.call165'), style: const TextStyle(fontWeight: FontWeight.w800)),
-          style: FilledButton.styleFrom(
-            backgroundColor: TC.danger,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        if (!isSafe && mitigationSteps.isNotEmpty) ...[
+          _sectionTitle('🧭  ${s.t('xai.mitigation')}'),
+          GlassCard(
+            key: const Key('xai_mitigation_card'),
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (var i = 0; i < mitigationSteps.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Container(
+                      width: 22,
+                      height: 22,
+                      alignment: Alignment.center,
+                      margin: const EdgeInsets.only(right: 10, top: 1),
+                      decoration: const BoxDecoration(gradient: TC.brandGradient, shape: BoxShape.circle),
+                      child: Text('${i + 1}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    ),
+                    Expanded(child: Text(mitigationSteps[i], style: const TextStyle(height: 1.4))),
+                  ]),
+                ),
+            ]),
           ),
-        ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const Key('xai_call165_button'),
+            onPressed: launch165,
+            icon: const Icon(Icons.call_rounded),
+            label: Text(s.t('xai.call165'), style: const TextStyle(fontWeight: FontWeight.w800)),
+            style: FilledButton.styleFrom(
+              backgroundColor: TC.danger,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+          ),
+        ],
       ],
     );
   }

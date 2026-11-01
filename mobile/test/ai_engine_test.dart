@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:trustcircle/core/data/demo_data.dart';
+import 'package:trustcircle/features/family_shield/providers/family_shield_provider.dart';
 import 'package:trustcircle/features/on_device_ai/engine/onnx_v616_runner.dart';
 import 'package:trustcircle/features/on_device_ai/engine/trustnet_engine.dart';
 import 'package:trustcircle/features/xai_drawer/models/local_forensics.dart';
@@ -163,6 +166,79 @@ void main() {
       );
       expect(r3.zh, contains('臺灣銀行'));
       expect(r3.zh, contains('4567'));
+    });
+  });
+
+  group('Recent Detections (No Fake Data, Scan Add & Remove)', () {
+    test('starts with zero fake sessions, adds scanned text + report, and supports single & clear-all removal', () async {
+      SharedPreferences.setMockInitialValues({});
+      expect(DemoData.sessions(), isEmpty);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      // 1. Initially empty (no fake data)
+      final initial = await container.read(recentSessionsProvider.future);
+      expect(initial, isEmpty);
+      final initialMetrics = await container.read(metricsProvider.future);
+      expect(initialMetrics.total, equals(0));
+
+      // 2. Scan suspicious SMS -> gets text & report -> added to recentSessionsProvider
+      const smsText = '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。';
+      final engine = HeuristicTrustNetEngine();
+      final risk = engine.explain(smsText);
+      final report = LocalForensics.build(smsText, risk, analyzeSentence: engine.explain);
+
+      final added = await container.read(recentSessionsProvider.notifier).addDetection(
+            transcript: smsText,
+            result: risk,
+            report: report,
+            code: 'TC-TEST-0001',
+          );
+      expect(added, isNotNull);
+      expect(added!.transcript, equals(smsText));
+      expect(added.report, isNotNull);
+      expect(added.channel, equals('SMS'));
+
+      final afterAdd = await container.read(recentSessionsProvider.future);
+      expect(afterAdd.length, equals(1));
+      expect(afterAdd.first.code, equals('TC-TEST-0001'));
+      expect(afterAdd.first.transcript, equals(smsText));
+
+      // 3. Add a voice call detection
+      const callText = '這裡是台北地檢署書記官，請在下午三點前把錢放到法院安全保險箱！';
+      final callRisk = engine.explain(callText);
+      final callReport = LocalForensics.build(callText, callRisk, analyzeSentence: engine.explain);
+      await container.read(recentSessionsProvider.notifier).addDetection(
+            transcript: callText,
+            result: callRisk,
+            report: callReport,
+            code: 'TC-TEST-0002',
+          );
+
+      final afterSecond = await container.read(recentSessionsProvider.future);
+      expect(afterSecond.length, equals(2));
+      expect(afterSecond.first.code, equals('TC-TEST-0002'));
+      expect(afterSecond.first.channel, equals('VOICE_CALL'));
+
+      // 4. Remove single session
+      await container.read(recentSessionsProvider.notifier).removeSession('TC-TEST-0001');
+      final afterRemove = await container.read(recentSessionsProvider.future);
+      expect(afterRemove.length, equals(1));
+      expect(afterRemove.single.code, equals('TC-TEST-0002'));
+
+      // 5. Clear all sessions
+      await container.read(recentSessionsProvider.notifier).clearAll();
+      final afterClear = await container.read(recentSessionsProvider.future);
+      expect(afterClear, isEmpty);
+
+      // 6. SAFE detection report suppresses mitigation & 165 prompt
+      const safeText = '媽，我今晚七點半回家吃飯，不用幫我留湯喔。';
+      final safeRisk = engine.explain(safeText);
+      expect(safeRisk.score, lessThan(30.0));
+      final safeReport = LocalForensics.build(safeText, safeRisk, analyzeSentence: engine.explain);
+      expect(safeReport.mitigation.zh, isEmpty);
+      expect(safeReport.mitigation.en, isEmpty);
     });
   });
 }

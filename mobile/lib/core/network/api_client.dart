@@ -36,6 +36,14 @@ class ApiClient {
   Future<List<dynamic>> sessions(String userId, {int limit = 20}) =>
       _get<List<dynamic>>('/api/v1/sessions', query: {'user_id': userId, 'limit': limit});
 
+  Future<void> deleteSession(String sessionCode) async {
+    await _dio.delete('/api/v1/sessions/$sessionCode');
+  }
+
+  Future<void> clearSessions(String userId) async {
+    await _dio.delete('/api/v1/sessions', queryParameters: {'user_id': userId});
+  }
+
   Future<Map<String, dynamic>> report(String sessionCode) =>
       _get<Map<String, dynamic>>('/api/v1/sessions/$sessionCode/report');
 

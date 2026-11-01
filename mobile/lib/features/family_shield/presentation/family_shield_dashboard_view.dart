@@ -103,7 +103,7 @@ class _ConnectionGuideCard extends ConsumerWidget {
               color: TC.indigo.withValues(alpha: 0.18),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: const Icon(Icons.qr_code_scanner_rounded, color: TC.cyan, size: 22),
+            child: const Icon(Icons.family_restroom_rounded, color: TC.cyan, size: 22),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -116,8 +116,8 @@ class _ConnectionGuideCard extends ConsumerWidget {
         ]),
         const Divider(height: 24, color: TC.outline),
         _step(1, Icons.install_mobile_rounded, s.t('family.guide.step1.title'), s.t('family.guide.step1.sub')),
-        _step(2, Icons.hub_rounded, s.t('family.guide.step2.title'), s.t('family.guide.step2.sub')),
-        _step(3, Icons.notifications_active_rounded, s.t('family.guide.step3.title'), s.t('family.guide.step3.sub')),
+        _step(2, Icons.shield_rounded, s.t('family.guide.step2.title'), s.t('family.guide.step2.sub')),
+        _step(3, Icons.fact_check_rounded, s.t('family.guide.step3.title'), s.t('family.guide.step3.sub')),
         const SizedBox(height: 4),
         SizedBox(
           width: double.infinity,
