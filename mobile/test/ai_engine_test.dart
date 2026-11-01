@@ -241,4 +241,92 @@ void main() {
       expect(safeReport.mitigation.en, isEmpty);
     });
   });
+
+  group('TrustCircle_詐騙與安全簡訊測試資料_各25則 Benchmark (50 SMS)', () {
+    test('evaluates all 25 Scam SMS and 25 Safe SMS with 100% accuracy on V61.6 500-Tree ONNX Model', () async {
+      final datasetFile = File('../TrustCircle_詐騙與安全簡訊測試資料_各25則.txt');
+      expect(datasetFile.existsSync(), isTrue, reason: 'Dataset file must exist in repo root');
+
+      final lines = datasetFile.readAsLinesSync();
+      final scamSms = <String>[];
+      final safeSms = <String>[];
+      var section = 0; // 1 = scam, 2 = safe
+      final itemRx = RegExp(r'^\s*(\d+)\.\s+(.+)$');
+
+      for (final rawLine in lines) {
+        final line = rawLine.trim();
+        if (line.isEmpty) continue;
+        if (line.contains('詐騙簡訊（25')) {
+          section = 1;
+          continue;
+        }
+        if (line.contains('安全簡訊（25')) {
+          section = 2;
+          continue;
+        }
+        final m = itemRx.firstMatch(line);
+        if (m != null) {
+          final text = m.group(2)!.trim();
+          if (section == 1) {
+            scamSms.add(text);
+          } else if (section == 2) {
+            safeSms.add(text);
+          }
+        }
+      }
+
+      expect(scamSms.length, equals(25), reason: 'Should parse 25 scam SMS');
+      expect(safeSms.length, equals(25), reason: 'Should parse 25 safe SMS');
+
+      final heuristic = HeuristicTrustNetEngine();
+      final onnxBytes = File('assets/models/v616_champion_quantized.onnx').readAsBytesSync();
+      final onnxRunner = OnnxV616GraphRunner.fromBytes(onnxBytes, heuristic);
+
+      var tp = 0;
+      var fn = 0;
+      var tn = 0;
+      var fp = 0;
+
+      // Evaluate 25 Scam SMS
+      for (var i = 0; i < scamSms.length; i++) {
+        final sms = scamSms[i];
+        final r = await onnxRunner.analyze(sms);
+        // ignore: avoid_print
+        print('[Scam #${(i + 1).toString().padLeft(2, '0')}] score=${r.score.toStringAsFixed(1)} disp=${r.disposition} terms=${r.matches.map((m) => m.term).join(', ')}');
+        if (r.score >= 60.0 && r.isDanger) {
+          tp++;
+        } else {
+          fn++;
+        }
+        expect(
+          r.score,
+          greaterThanOrEqualTo(60.0),
+          reason: 'Scam SMS #${i + 1} should be HIGH_RISK (>=60): $sms (got ${r.score})',
+        );
+      }
+
+      // Evaluate 25 Safe SMS
+      for (var i = 0; i < safeSms.length; i++) {
+        final sms = safeSms[i];
+        final r = await onnxRunner.analyze(sms);
+        // ignore: avoid_print
+        print('[Safe #${(i + 1).toString().padLeft(2, '0')}] score=${r.score.toStringAsFixed(1)} disp=${r.disposition}');
+        if (r.score < 30.0 && !r.isSuspicious && !r.isDanger) {
+          tn++;
+        } else {
+          fp++;
+        }
+        expect(
+          r.score,
+          lessThan(30.0),
+          reason: 'Safe SMS #${i + 1} should be SAFE (<30): $sms (got ${r.score})',
+        );
+      }
+
+      // ignore: avoid_print
+      print('=== TrustCircle 25+25 SMS Benchmark: TP=$tp/25, FN=$fn/25, TN=$tn/25, FP=$fp/25 (Accuracy=${((tp + tn) / 50 * 100).toStringAsFixed(1)}%) ===');
+      expect(tp, equals(25));
+      expect(tn, equals(25));
+    });
+  });
 }
