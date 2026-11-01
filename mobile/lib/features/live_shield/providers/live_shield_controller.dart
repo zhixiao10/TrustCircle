@@ -10,6 +10,7 @@ import '../../../core/network/web_socket_manager.dart';
 import '../../../core/notifications/notification_service.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../call_screening/service/call_detection_service.dart';
+import '../../family_shield/providers/family_shield_provider.dart';
 import '../../on_device_ai/models/detection_result.dart';
 import '../../overlay_hud/service/overlay_controller.dart';
 import '../../settings/providers/settings_provider.dart';
@@ -215,15 +216,26 @@ class LiveShieldController extends Notifier<LiveShieldState> {
 
   Future<XaiReport> _buildReport(DetectionResult result, String callerText) async {
     final repo = ref.read(repositoryProvider);
+    XaiReport? report;
     if (_ws != null && _ws!.isConnected) {
       _wsReport = Completer<XaiReport>();
       try {
-        return await _wsReport!.future.timeout(const Duration(seconds: 7));
+        report = await _wsReport!.future.timeout(const Duration(seconds: 7));
       } catch (_) {
         // fall through to REST / local
       }
     }
-    return repo.forensics(transcript: callerText, risk: result, sessionCode: _sessionCode);
+    report ??= await repo.forensics(transcript: callerText, risk: result, sessionCode: _sessionCode);
+    if (callerText.trim().isNotEmpty && ref.mounted) {
+      await ref.read(recentSessionsProvider.notifier).addDetection(
+            transcript: callerText,
+            result: result,
+            report: report,
+            channel: 'VOICE_CALL',
+            code: _sessionCode,
+          );
+    }
+    return report;
   }
 
   /// Opens the evidence drawer's report (computing it on demand if needed).

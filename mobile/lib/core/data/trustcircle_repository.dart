@@ -58,14 +58,57 @@ class TrustCircleRepository {
         DemoData.sessions,
       );
 
+  Future<void> deleteSession(String code) => _try((a) => a.deleteSession(code), () {});
+
+  Future<void> clearSessions() => _try((a) => a.clearSessions(AppConstants.guardianId), () {});
+
+  /// Builds a local multi-agent forensic report synchronously from [transcript] and [risk].
+  XaiReport buildLocalReport(String transcript, DetectionResult risk, {String? sessionCode}) {
+    final heuristic = HeuristicTrustNetEngine();
+    final r = LocalForensics.build(transcript, risk, analyzeSentence: heuristic.explain);
+    if (sessionCode == null) return r;
+    return XaiReport(
+      engine: r.engine,
+      clcaStatus: r.clcaStatus,
+      clcaTarget: r.clcaTarget,
+      clcaTerms: r.clcaTerms,
+      fflaStatus: r.fflaStatus,
+      fflaActions: r.fflaActions,
+      fflaAccount: r.fflaAccount,
+      sebaStatus: r.sebaStatus,
+      sebaTactics: r.sebaTactics,
+      tilaUrgency: r.tilaUrgency,
+      tilaTone: r.tilaTone,
+      tilaAcoustic: r.tilaAcoustic,
+      tilaCoercion: r.tilaCoercion,
+      tilaMarkers: r.tilaMarkers,
+      timeline: r.timeline,
+      mitigation: r.mitigation,
+      sessionCode: sessionCode,
+      score: r.score,
+    );
+  }
+
   /// Loads the stored forensic report for a session, or builds one locally.
-  Future<XaiReport> reportFor(String code, {String? fallbackTranscript, DetectionResult? fallbackRisk}) async {
-    final local = () {
-      final transcript = fallbackTranscript ?? DemoData.dadScamTranscript;
+  Future<XaiReport> reportFor(
+    String code, {
+    String? fallbackTranscript,
+    DetectionResult? fallbackRisk,
+    XaiReport? cachedReport,
+  }) async {
+    if (cachedReport != null) return cachedReport;
+    XaiReport local() {
+      final transcript = (fallbackTranscript != null && fallbackTranscript.isNotEmpty)
+          ? fallbackTranscript
+          : DemoData.dadScamTranscript;
       final heuristic = HeuristicTrustNetEngine();
-      return LocalForensics.build(transcript, fallbackRisk ?? heuristic.explain(transcript),
-          analyzeSentence: heuristic.explain);
-    };
+      return buildLocalReport(
+        transcript,
+        fallbackRisk ?? heuristic.explain(transcript),
+        sessionCode: code,
+      );
+    }
+
     return _try((a) async => XaiReport.fromJson(await a.report(code)), local);
   }
 
@@ -76,8 +119,7 @@ class TrustCircleRepository {
     String channel = 'VOICE_CALL',
     String? sessionCode,
   }) async {
-    final heuristic = HeuristicTrustNetEngine();
-    XaiReport local() => LocalForensics.build(transcript, risk, analyzeSentence: heuristic.explain);
+    XaiReport local() => buildLocalReport(transcript, risk, sessionCode: sessionCode);
     return _try((a) async {
       final saved = await a.analyze(
         transcript: transcript,
@@ -92,7 +134,7 @@ class TrustCircleRepository {
 
   // ---- Scambaiting -------------------------------------------------------------------
   Future<({String code, Bi opening})> scambaitStart({String? caller}) async {
-    final fallback = (code: DemoData.newSessionCode(), opening: DemoData.stallReply(0));
+    final fallback = (code: DemoData.newSessionCode(), opening: DemoData.adaptiveStallReply(0));
     return _try((a) async {
       final r = await a.scambaitStart(AppConstants.guardianId, caller: caller);
       return (code: r['session_code'] as String, opening: Bi.fromJson(r['opening']));
@@ -102,18 +144,30 @@ class TrustCircleRepository {
   Future<({Bi reply, ScambaitIntel intel})> scambaitTurn(
       String code, String text, int elapsed, ScambaitIntel current) async {
     ({Bi reply, ScambaitIntel intel}) local() {
-      final bank = RegExp(r'臺灣銀行|台灣銀行|Bank of Taiwan').firstMatch(text)?.group(0);
+      final bank = RegExp(
+              r'(臺灣|台灣|第一|華南|彰化|兆豐|合作金庫|土地|玉山|台新|富邦|國泰世華|中國信託|永豐|聯邦|元大)(商業)?(銀行)?|中華郵政|郵局|Bank of [A-Za-z]+')
+          .firstMatch(text)
+          ?.group(0);
       final acct = RegExp(r'(?:\(\d{3}\)\s*)?\d{4}(?:-\d{3,5}){1,4}').firstMatch(text)?.group(0);
       final url = RegExp(r'https?://[^\s，。]+').firstMatch(text)?.group(0);
       final turns = current.turns + 1;
+      final mergedBank = bank ?? current.bank;
+      final mergedAcct = acct ?? current.account;
+      final mergedUrl = url ?? current.url;
       return (
-        reply: DemoData.stallReply(turns),
+        reply: DemoData.adaptiveStallReply(
+          turns,
+          scammerText: text,
+          bank: mergedBank,
+          account: mergedAcct,
+          url: mergedUrl,
+        ),
         intel: current.copyWith(
           turns: turns,
           stalledSeconds: current.stalledSeconds + elapsed,
-          bank: bank ?? current.bank,
-          account: acct ?? current.account,
-          url: url ?? current.url,
+          bank: mergedBank,
+          account: mergedAcct,
+          url: mergedUrl,
         ),
       );
     }

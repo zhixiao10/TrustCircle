@@ -66,6 +66,8 @@ class SessionSummary {
     required this.snippet,
     required this.intercepted,
     required this.createdAt,
+    this.transcript = '',
+    this.report,
   });
   final String code;
   final String channel;
@@ -73,6 +75,8 @@ class SessionSummary {
   final Bi snippet;
   final bool intercepted;
   final DateTime createdAt;
+  final String transcript;
+  final XaiReport? report;
 
   factory SessionSummary.fromJson(Map<String, dynamic> j) => SessionSummary(
         code: j['session_code'].toString(),
@@ -81,6 +85,38 @@ class SessionSummary {
         snippet: Bi.fromJson(j['quick_snippet']),
         intercepted: j['is_intercepted'] == true,
         createdAt: DateTime.tryParse(j['created_at'].toString())?.toLocal() ?? DateTime.now(),
+        transcript: (j['transcript'] ?? '').toString(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'session_code': code,
+        'channel': channel,
+        'risk_score': score,
+        'quick_snippet': {'zh_TW': snippet.zh, 'en_US': snippet.en},
+        'is_intercepted': intercepted,
+        'created_at': createdAt.toUtc().toIso8601String(),
+        'transcript': transcript,
+      };
+
+  SessionSummary copyWith({
+    String? code,
+    String? channel,
+    double? score,
+    Bi? snippet,
+    bool? intercepted,
+    DateTime? createdAt,
+    String? transcript,
+    XaiReport? report,
+  }) =>
+      SessionSummary(
+        code: code ?? this.code,
+        channel: channel ?? this.channel,
+        score: score ?? this.score,
+        snippet: snippet ?? this.snippet,
+        intercepted: intercepted ?? this.intercepted,
+        createdAt: createdAt ?? this.createdAt,
+        transcript: transcript ?? this.transcript,
+        report: report ?? this.report,
       );
 
   String ago(AppLocale l) {

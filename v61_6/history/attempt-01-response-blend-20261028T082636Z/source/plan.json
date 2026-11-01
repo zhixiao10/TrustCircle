@@ -1,0 +1,24 @@
+{
+  "version": "V61.6",
+  "goal": "Improve the fixed historical V60 accuracy of 803/1016 without changing labels or test access.",
+  "seed": 616,
+  "cpu_threads": 4,
+  "inner_split": {"folds": 5, "fold": 0, "seed": 602},
+  "development_confirmation_seed": 616,
+  "features": {"word_caps": [10000, 10000, 12000, 12000, 8000, 8000, 10000], "char_cap": 16000, "min_df": 3},
+  "arms": [
+    {"id": "response_lgb15", "kind": "lgb", "num_leaves": 15, "trees": 700},
+    {"id": "response_lgb31", "kind": "lgb", "num_leaves": 31, "trees": 700},
+    {"id": "response_xgb4", "kind": "xgb", "max_depth": 4, "trees": 500},
+    {"id": "response_xgb6", "kind": "xgb", "max_depth": 6, "trees": 500}
+  ],
+  "learning_rate": 0.04,
+  "early_stopping": 75,
+  "specialist_weights": [0.25, 0.5, 0.75],
+  "selection": "Fit specialist on 6612 training rows only. Split the reused inner holdout group-wise into development and secondary confirmation. Tree count and blend chosen on development only; select one candidate then inspect confirmation exactly once. Do not retune on confirmation or outer validation. Original V60 checkpoint is used only after freeze for final inference.",
+  "confirmation_minimum_gain": 0.0,
+  "failure_policy": "Report negative results honestly. Never tune on outer validation; retain V60 recommendation unless candidate has more than 803 correct on the same 1016 rows.",
+  "neural_training": false,
+  "deployment": "Frozen original V60 hybrid plus separately trained CPU request/response specialist. V60 baseline files stay unchanged. This version is a neural/classical hybrid, unlike all-classical V61.5.",
+  "test_policy": "No test examples loaded. Validation loaded once only after export and training replay. Reused benchmark is not independent."
+}

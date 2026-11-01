@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/glass.dart';
+import '../../on_device_ai/models/detection_result.dart';
 import '../../overlay_hud/presentation/floating_shield_overlay_widget.dart' show launch165;
 import '../models/xai_report_model.dart';
 
@@ -100,9 +101,24 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
         _ => TC.safe,
       };
 
+  bool _isSafeReport(XaiReport r) {
+    if (r.score != null) {
+      return r.score! < RiskThresholds.suspicious;
+    }
+    return r.clcaStatus == 'SAFE' &&
+        r.fflaStatus == 'SAFE' &&
+        r.sebaStatus == 'SAFE' &&
+        r.tilaUrgency < 0.5;
+  }
+
   Widget _body(ScrollController c, XaiReport r, S s) {
     final l = _locale;
     String none() => s.t('xai.none');
+    final tilaColor =
+        r.tilaUrgency >= 0.8 ? TC.danger : (r.tilaUrgency >= 0.5 ? const Color(0xFFFF9100) : TC.safe);
+    final isSafe = _isSafeReport(r);
+    final mitigationSteps = r.mitigation.of(l);
+
     return ListView(
       controller: c,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
@@ -159,10 +175,24 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
           desc: s.t('xai.tila.desc'),
           status: r.tilaUrgency >= 0.8 ? 'CRITICAL' : (r.tilaUrgency >= 0.5 ? 'HIGH_RISK' : 'SAFE'),
           statusLabel: '${(r.tilaUrgency * 100).round()}%',
-          color: r.tilaUrgency >= 0.8 ? TC.danger : (r.tilaUrgency >= 0.5 ? const Color(0xFFFF9100) : TC.safe),
+          color: tilaColor,
           rows: [
             _kv(s.t('xai.tone'), r.tilaTone.of(l)),
             _Meter(label: s.t('xai.urgency'), value: r.tilaUrgency),
+            if (r.tilaAcoustic.hasAudioTelemetry)
+              _kv(
+                s.t('xai.tila.acoustic'),
+                '${r.tilaAcoustic.speakingRateCps.toStringAsFixed(1)} char/s  ·  '
+                'F0 ${r.tilaAcoustic.pitchTensionHz.toStringAsFixed(0)} Hz  ·  '
+                '${r.tilaAcoustic.energySpikeDb.toStringAsFixed(1)} dB',
+                mono: true,
+              ),
+            _Meter(label: s.t('xai.tila.imperative'), value: r.tilaCoercion.imperativeCoercion),
+            _Meter(label: s.t('xai.tila.pace'), value: r.tilaCoercion.speechPacePressure),
+            _Meter(label: s.t('xai.tila.escalation'), value: r.tilaCoercion.threatEscalationSlope),
+            _Meter(label: s.t('xai.tila.arousal'), value: r.tilaCoercion.vocalArousal),
+            if (r.tilaMarkers.isNotEmpty)
+              _chips(s.t('xai.tila.markers'), r.tilaMarkers, tilaColor, none()),
           ],
         ),
         const SizedBox(height: 6),
@@ -170,62 +200,45 @@ class _MultiAgentXaiBottomSheetState extends ConsumerState<MultiAgentXaiBottomSh
           _sectionTitle('🚩  ${s.t('xai.timeline')}'),
           for (final e in r.timeline) _TimelineTile(entry: e, locale: l, originalLabel: s.t('xai.original')),
         ],
-        _sectionTitle('🧭  ${s.t('xai.mitigation')}'),
-        GlassCard(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            for (var i = 0; i < r.mitigation.of(l).length; i++)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Container(
-                    width: 22,
-                    height: 22,
-                    alignment: Alignment.center,
-                    margin: const EdgeInsets.only(right: 10, top: 1),
-                    decoration: const BoxDecoration(gradient: TC.brandGradient, shape: BoxShape.circle),
-                    child: Text('${i + 1}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
-                  ),
-                  Expanded(child: Text(r.mitigation.of(l)[i], style: const TextStyle(height: 1.4))),
-                ]),
-              ),
-          ]),
-        ),
-        const SizedBox(height: 12),
-        FilledButton.icon(
-          onPressed: launch165,
-          icon: const Icon(Icons.call_rounded),
-          label: Text(s.t('xai.call165'), style: const TextStyle(fontWeight: FontWeight.w800)),
-          style: FilledButton.styleFrom(
-            backgroundColor: TC.danger,
-            padding: const EdgeInsets.symmetric(vertical: 16),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        if (!isSafe && mitigationSteps.isNotEmpty) ...[
+          _sectionTitle('🧭  ${s.t('xai.mitigation')}'),
+          GlassCard(
+            key: const Key('xai_mitigation_card'),
+            padding: const EdgeInsets.all(16),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (var i = 0; i < mitigationSteps.length; i++)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Container(
+                      width: 22,
+                      height: 22,
+                      alignment: Alignment.center,
+                      margin: const EdgeInsets.only(right: 10, top: 1),
+                      decoration: const BoxDecoration(gradient: TC.brandGradient, shape: BoxShape.circle),
+                      child: Text('${i + 1}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800)),
+                    ),
+                    Expanded(child: Text(mitigationSteps[i], style: const TextStyle(height: 1.4))),
+                  ]),
+                ),
+            ]),
           ),
-        ),
-        _sectionTitle('⚖️  ${s.t('xai.glossary')}'),
-        GlassCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(children: [
-            for (final g in _glossary)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 5),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SizedBox(width: 92, child: Text(g.$1, style: const TextStyle(fontWeight: FontWeight.w700, color: TC.cyan))),
-                  Expanded(child: Text(g.$2, style: const TextStyle(color: TC.textMid, fontSize: 13, height: 1.35))),
-                ]),
-              ),
-          ]),
-        ),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            key: const Key('xai_call165_button'),
+            onPressed: launch165,
+            icon: const Icon(Icons.call_rounded),
+            label: Text(s.t('xai.call165'), style: const TextStyle(fontWeight: FontWeight.w800)),
+            style: FilledButton.styleFrom(
+              backgroundColor: TC.danger,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            ),
+          ),
+        ],
       ],
     );
   }
-
-  static const _glossary = <(String, String)>[
-    ('地檢署', 'Taiwan District Prosecutors Office (never 公安局)'),
-    ('監管帳戶', 'Asset Custody Account'),
-    ('偵查不公開', 'Principle of Confidential Criminal Investigation (CCP Art. 245)'),
-    ('拘提', 'Judicial Arrest / Coercive Summons'),
-  ];
 
   Widget _sectionTitle(String t) => Padding(
         padding: const EdgeInsets.fromLTRB(4, 16, 4, 10),
@@ -363,7 +376,13 @@ class _Meter extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: const TextStyle(color: TC.textLow, fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.4)),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(color: TC.textLow, fontSize: 11.5, fontWeight: FontWeight.w600, letterSpacing: 0.4)),
+            Text('${(value * 100).round()}%', style: TextStyle(color: c, fontSize: 11.5, fontWeight: FontWeight.w800)),
+          ],
+        ),
         const SizedBox(height: 6),
         ClipRRect(
           borderRadius: BorderRadius.circular(99),
@@ -371,9 +390,9 @@ class _Meter extends StatelessWidget {
             tween: Tween(begin: 0, end: value.clamp(0, 1)),
             duration: const Duration(milliseconds: 900),
             curve: Curves.easeOutCubic,
-            builder: (_, v, __) => LinearProgressIndicator(
+            builder: (_, v, _) => LinearProgressIndicator(
               value: v,
-              minHeight: 9,
+              minHeight: 8,
               backgroundColor: Colors.white12,
               valueColor: AlwaysStoppedAnimation(c),
             ),
@@ -408,7 +427,7 @@ class _TimelineTile extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         SizedBox(
-          width: 56,
+          width: 48,
           child: Column(children: [
             Text(entry.time, style: TextStyle(color: _color, fontWeight: FontWeight.w800, fontFeatures: const [FontFeature.tabularFigures()])),
             Container(width: 2, height: 52, margin: const EdgeInsets.only(top: 4), color: _color.withValues(alpha: 0.35)),
@@ -423,7 +442,13 @@ class _TimelineTile extends StatelessWidget {
               Row(children: [
                 StatusPill(label: _tag, color: _color, dot: false),
                 const SizedBox(width: 8),
-                Text(entry.speaker, style: const TextStyle(color: TC.textLow, fontSize: 12)),
+                Expanded(
+                  child: Text(
+                    entry.speaker,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: TC.textLow, fontSize: 12),
+                  ),
+                ),
               ]),
               const SizedBox(height: 8),
               Text(originalLabel, style: const TextStyle(color: TC.textLow, fontSize: 10.5, letterSpacing: 0.4)),

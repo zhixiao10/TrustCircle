@@ -1,0 +1,26 @@
+{
+  "version": "V61.6",
+  "attempt": "02-substantive-evidence-ordinal",
+  "goal": "Improve V60 without suppressing its neural branch or tuning on outer labels.",
+  "seed": 6162,
+  "cpu_threads": 4,
+  "inner_split": {"folds": 5, "fold": 0, "seed": 602},
+  "features": {"word_caps": [10000, 10000, 12000, 12000, 8000, 8000, 10000, 12000, 12000, 8000], "char_cap": 16000, "min_df": 3},
+  "arms": [
+    {"id": "substantive_nominal15", "kind": "lgb", "num_leaves": 15, "trees": 250},
+    {"id": "substantive_ordinal15", "kind": "ordinal", "num_leaves": 15, "trees": 250},
+    {"id": "substantive_ordinal31", "kind": "ordinal", "num_leaves": 31, "trees": 250}
+  ],
+  "learning_rate": 0.04,
+  "early_stopping": 75,
+  "crossfit_folds": 3,
+  "neural_weight": 0.5,
+  "new_lexical_weight": 0.5,
+  "specialist_weights": [0.5],
+  "selection": "Choose three fixed-round heads by 3-fold group-cross-fitted accuracy then macro-F1, within 6612 fitting rows only. Feature fits are fold-local; held labels never select rounds. Refit the single winner on 6612, then check once on the reused 1653 training holdout. No mixture search or reselection after that check.",
+  "confirmation_minimum_gain": 0.0,
+  "failure_policy": "Exit 4 BEFORE full-data refit or outer access if confirmation fails. Preserve every attempt. Never retune a frozen attempt.",
+  "neural_training": false,
+  "deployment": "Preserve original V60 neural contribution exactly at 50%; replace its old lexical branch with substantive-evidence head at 50%. No new neural training.",
+  "test_policy": "No test examples loaded. Outer validation only after confirmation passes, full-data refit, freeze and complete deployed replay. The old holdout and baseline benchmark were already exposed; neither is independent."
+}

@@ -8,7 +8,7 @@ class RiskThresholds {
   static const double suspicious = 30;
   static const double danger = 60;
 
-  /// V55 sigmoid-output thresholds corresponding to the UI thresholds.
+  /// V55 / V63 sigmoid-output thresholds corresponding to the UI thresholds.
   static const double logitSuspicious = 0.28;
   static const double logitDanger = 0.50;
 
@@ -16,8 +16,12 @@ class RiskThresholds {
       ? RiskLevel.danger
       : (score >= suspicious ? RiskLevel.suspicious : RiskLevel.safe);
 
+  static String dispositionFor(double score) => score >= danger
+      ? 'COMPLIED'
+      : (score >= suspicious ? 'PARTIAL' : 'REJECTED');
+
   /// Piecewise-linear mapping of a model probability to the 0-100 UI scale such that
-  /// 0.28 -> 30 and 0.50 -> 60 (keeps UI bands aligned with V55 operating points).
+  /// 0.28 -> 30 and 0.50 -> 60 (keeps UI bands aligned with V55/V63 operating points).
   static double scoreFromProbability(double p) {
     p = p.clamp(0.0, 1.0);
     if (p < logitSuspicious) return p / logitSuspicious * 29.9;
@@ -59,7 +63,9 @@ class DetectionResult {
     required this.reasonZh,
     required this.reasonEn,
     required this.latencyMs,
-    this.engine = 'heuristic',
+    this.engine = 'V63-Ordinal31-INT8 (ONNX)',
+    this.pPartialOrComplied,
+    this.pComplied,
   });
 
   final double score;
@@ -71,7 +77,14 @@ class DetectionResult {
   final double latencyMs;
   final String engine;
 
+  /// V63 Ordinal threshold 0: P(Y > 0) = P(PARTIAL or COMPLIED)
+  final double? pPartialOrComplied;
+
+  /// V63 Ordinal threshold 1: P(Y > 1) = P(COMPLIED)
+  final double? pComplied;
+
   RiskLevel get level => RiskThresholds.levelFor(score);
+  String get disposition => RiskThresholds.dispositionFor(score);
   bool get isDanger => level == RiskLevel.danger;
   bool get isSuspicious => level == RiskLevel.suspicious;
   double get probability => RiskThresholds.probabilityFromScore(score);

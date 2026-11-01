@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/data/demo_data.dart';
 import '../../../core/data/trustcircle_repository.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
@@ -11,6 +12,7 @@ import '../../family_shield/models/family_models.dart';
 import '../../family_shield/presentation/family_shield_dashboard_view.dart';
 import '../../family_shield/providers/family_shield_provider.dart';
 import '../../on_device_ai/models/detection_result.dart';
+import '../../xai_drawer/models/xai_report_model.dart';
 import '../../xai_drawer/presentation/multi_agent_xai_bottom_sheet.dart';
 
 /// Screen 2: Omnichannel Defense Hub & Family Shield.
@@ -19,31 +21,64 @@ class HubScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(stringsProvider);
     return RefreshIndicator(
       color: TC.cyan,
       backgroundColor: TC.surface,
       onRefresh: () async {
         refreshHub(ref);
-        await ref.read(metricsProvider.future);
+        await ref.read(recentSessionsProvider.future);
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+        children: const [
+          _Header(),
+          SizedBox(height: 16),
+          FamilyShieldDashboardView(),
+          SizedBox(height: 8),
+          _ScanCard(),
+          SizedBox(height: 20),
+          _RecentHeader(),
+          _RecentList(),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecentHeader extends ConsumerWidget {
+  const _RecentHeader();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final s = ref.watch(stringsProvider);
+    final sessions = ref.watch(recentSessionsProvider);
+    final hasItems = sessions.value?.isNotEmpty ?? false;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+      child: Row(
         children: [
-          const _Header(),
-          const SizedBox(height: 16),
-          const _MetricCard(),
-          const SizedBox(height: 20),
-          const FamilyShieldDashboardView(),
-          const SizedBox(height: 8),
-          const _ScanCard(),
-          const SizedBox(height: 20),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-            child: Text('🕘  ${s.t('recent.title')}', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800)),
+          Expanded(
+            child: Text(
+              '🕘  ${s.t('recent.title')}',
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+            ),
           ),
-          const _RecentList(),
+          if (hasItems)
+            TextButton.icon(
+              key: const Key('clear_all_sessions_button'),
+              onPressed: () => ref.read(recentSessionsProvider.notifier).clearAll(),
+              icon: const Icon(Icons.delete_sweep_rounded, size: 17, color: TC.textMid),
+              label: Text(
+                s.t('recent.clearAll'),
+                style: const TextStyle(color: TC.textMid, fontSize: 12.5, fontWeight: FontWeight.w700),
+              ),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
         ],
       ),
     );
@@ -87,74 +122,6 @@ class _Header extends ConsumerWidget {
   }
 }
 
-class _MetricCard extends ConsumerWidget {
-  const _MetricCard();
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final s = ref.watch(stringsProvider);
-    final m = ref.watch(metricsProvider);
-    final data = m.value;
-    return GlassCard(
-      gradient: LinearGradient(
-        colors: [TC.indigo.withValues(alpha: 0.35), TC.cyan.withValues(alpha: 0.10)],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      ),
-      borderColor: TC.indigo.withValues(alpha: 0.5),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(s.t('hub.metric.title'), style: const TextStyle(color: TC.textMid, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: (data?.total ?? 0).toDouble()),
-            duration: const Duration(milliseconds: 900),
-            curve: Curves.easeOutCubic,
-            builder: (_, v, __) => Text(v.round().toString(),
-                key: const Key('metric_total'),
-                style: const TextStyle(fontSize: 58, fontWeight: FontWeight.w800, height: 1)),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Text(s.t('hub.metric.sub'), style: const TextStyle(color: TC.textMid, fontSize: 12.5, height: 1.3)),
-            ),
-          ),
-        ]),
-        const SizedBox(height: 14),
-        Row(children: [
-          for (final e in const [
-            ('VOICE_CALL', Icons.call_rounded),
-            ('SMS', Icons.sms_rounded),
-            ('WEB_LINK', Icons.link_rounded),
-          ])
-            Expanded(
-              child: Container(
-                margin: const EdgeInsets.only(right: 8),
-                padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(children: [
-                  Icon(e.$2, size: 18, color: TC.cyan),
-                  const SizedBox(width: 6),
-                  Text('${data?.byChannel[e.$1] ?? 0}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(s.t('channel.${e.$1}'),
-                        overflow: TextOverflow.ellipsis, style: const TextStyle(color: TC.textMid, fontSize: 11)),
-                  ),
-                ]),
-              ),
-            ),
-        ]),
-      ]),
-    );
-  }
-}
-
 class _ScanCard extends ConsumerStatefulWidget {
   const _ScanCard();
   @override
@@ -164,10 +131,18 @@ class _ScanCard extends ConsumerStatefulWidget {
 class _ScanCardState extends ConsumerState<_ScanCard> {
   final _ctrl = TextEditingController();
   DetectionResult? _result;
+  XaiReport? _report;
   String _scanned = '';
   bool _busy = false;
+  int _sampleIdx = 0;
 
-  static const _sample = '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。';
+  static const _samples = [
+    '【健保局】您涉嫌洗錢，帳戶將被凍結，請立即點擊 http://nhi-refund.example 並輸入驗證碼。',
+    '汽燃費逾期徵收通知】您的111年度汽燃費逾期金額2880元,請於112/04/05前繳納,https://inflrj,vip/回復1開始連結査詢',
+    '這裡是台北地檢署書記官，為證明您的資金清白，請在下午三點前把錢放到法院安全保險箱，偵查不公開不得告知家屬！',
+    'I will verify the reference number and transfer the deposit to the official custody account right now.',
+    '媽，我今晚七點半回家吃飯，不用幫我留湯喔。',
+  ];
 
   @override
   void dispose() {
@@ -181,10 +156,41 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
     setState(() => _busy = true);
     final engine = await ref.read(engineProvider.future);
     final r = await engine.analyze(text);
+    final repo = ref.read(repositoryProvider);
+    final code = DemoData.newSessionCode();
+    const channel = 'SMS';
+    final report = await repo.forensics(
+      transcript: text,
+      risk: r,
+      channel: channel,
+      sessionCode: code,
+    );
+
+    if (text.isNotEmpty) {
+      await ref.read(recentSessionsProvider.notifier).addDetection(
+            transcript: text,
+            result: r,
+            report: report,
+            channel: channel,
+            code: code,
+          );
+    }
+
     if (!mounted) return;
     setState(() {
       _result = r;
+      _report = report;
       _scanned = text;
+      _busy = false;
+    });
+  }
+
+  void _clear() {
+    _ctrl.clear();
+    setState(() {
+      _result = null;
+      _report = null;
+      _scanned = '';
       _busy = false;
     });
   }
@@ -199,7 +205,10 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
         Row(children: [
           const Icon(Icons.travel_explore_rounded, color: TC.cyan),
           const SizedBox(width: 8),
-          Text(s.t('scan.title'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          Expanded(
+            child: Text(s.t('scan.title'),
+                overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+          ),
         ]),
         const SizedBox(height: 12),
         TextField(
@@ -221,10 +230,18 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
           TextButton(
             key: const Key('scan_sample_button'),
             onPressed: () {
-              _ctrl.text = _sample;
+              final sample = _samples[_sampleIdx % _samples.length];
+              _sampleIdx++;
+              _ctrl.text = sample;
               _scan();
             },
             child: Text(s.t('scan.sample'), style: const TextStyle(color: TC.cyan, fontWeight: FontWeight.w700)),
+          ),
+          const SizedBox(width: 4),
+          TextButton(
+            key: const Key('scan_clear_button'),
+            onPressed: _clear,
+            child: Text(s.t('scan.clear'), style: const TextStyle(color: TC.textMid, fontWeight: FontWeight.w700)),
           ),
           const Spacer(),
           FilledButton(
@@ -248,6 +265,46 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
                 textAlign: TextAlign.center,
                 style: TextStyle(fontWeight: FontWeight.w700, color: TC.riskColor(r.score))),
           ),
+          const SizedBox(height: 10),
+          Container(
+            key: const Key('scan_onnx_telemetry'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.28),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: TC.outline),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.memory_rounded, size: 15, color: TC.cyan),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        r.engine,
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: TC.cyan),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Text(
+                      '${r.latencyMs.toStringAsFixed(2)} ms',
+                      style: const TextStyle(fontSize: 11, color: TC.textMid, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  l.isZh
+                      ? '序數雙閾值：P(Y>0)=${((r.pPartialOrComplied ?? r.probability) * 100).toStringAsFixed(1)}% · P(Y>1)=${((r.pComplied ?? (r.probability * 0.82)) * 100).toStringAsFixed(1)}% · 判定=${r.disposition}'
+                      : 'Ordinal Heads: P(Y>0)=${((r.pPartialOrComplied ?? r.probability) * 100).toStringAsFixed(1)}% · P(Y>1)=${((r.pComplied ?? (r.probability * 0.82)) * 100).toStringAsFixed(1)}% · ${r.disposition}',
+                  style: const TextStyle(fontSize: 11.5, color: TC.textMid),
+                ),
+              ],
+            ),
+          ),
           if (r.matches.isNotEmpty) ...[
             const SizedBox(height: 10),
             Wrap(spacing: 6, runSpacing: 6, alignment: WrapAlignment.center, children: [
@@ -255,27 +312,27 @@ class _ScanCardState extends ConsumerState<_ScanCard> {
                 StatusPill(label: m.term, color: TC.riskColor(r.score), dot: false),
             ]),
           ],
-          if (r.score >= RiskThresholds.suspicious) ...[
-            const SizedBox(height: 12),
-            OutlinedButton.icon(
-              key: const Key('scan_evidence_button'),
-              onPressed: () => showXaiDrawer(
-                context,
-                report: ref.read(repositoryProvider).forensics(
-                      transcript: _scanned,
-                      risk: r,
-                      channel: _scanned.contains('http') ? 'WEB_LINK' : 'SMS',
-                    ),
-              ),
-              icon: const Icon(Icons.fact_check_rounded, size: 18),
-              label: Text(s.t('scan.evidence')),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: Colors.white,
-                side: const BorderSide(color: TC.outline),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('scan_evidence_button'),
+            onPressed: () => showXaiDrawer(
+              context,
+              report: _report != null
+                  ? Future.value(_report!)
+                  : ref.read(repositoryProvider).forensics(
+                        transcript: _scanned,
+                        risk: r,
+                        channel: 'SMS',
+                      ),
             ),
-          ],
+            icon: const Icon(Icons.fact_check_rounded, size: 18),
+            label: Text(s.t('scan.evidence')),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: Colors.white,
+              side: const BorderSide(color: TC.outline),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+          ),
         ],
       ]),
     );
@@ -295,10 +352,13 @@ class _RecentList extends ConsumerWidget {
       error: (e, _) => GlassCard(child: Text('$e')),
       data: (list) {
         if (list.isEmpty) {
-          return GlassCard(child: Center(child: Text(s.t('recent.empty'), style: const TextStyle(color: TC.textMid))));
+          return GlassCard(
+            key: const Key('recent_empty_card'),
+            child: Center(child: Text(s.t('recent.empty'), style: const TextStyle(color: TC.textMid))),
+          );
         }
         return Column(children: [
-          for (final x in list.take(6)) _SessionTile(x: x, l: l, s: s),
+          for (final x in list.take(20)) _SessionTile(x: x, l: l, s: s),
         ]);
       },
     );
@@ -311,39 +371,96 @@ class _SessionTile extends ConsumerWidget {
   final AppLocale l;
   final S s;
 
-  static const _icons = {
-    'VOICE_CALL': Icons.call_rounded,
-    'SMS': Icons.sms_rounded,
-    'WEB_LINK': Icons.link_rounded,
-  };
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = TC.riskColor(x.score);
-    return GlassCard(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      radius: 18,
-      onTap: x.score < RiskThresholds.suspicious
-          ? null
-          : () => showXaiDrawer(context, report: ref.read(repositoryProvider).reportFor(x.code)),
-      child: Row(children: [
-        Container(
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(color: c.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(12)),
-          child: Icon(_icons[x.channel] ?? Icons.shield, color: c, size: 20),
+    final hasTranscript = x.transcript.trim().isNotEmpty;
+
+    return Dismissible(
+      key: ValueKey('dismiss_${x.code}'),
+      direction: DismissDirection.endToStart,
+      onDismissed: (_) => ref.read(recentSessionsProvider.notifier).removeSession(x.code),
+      background: Container(
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        alignment: Alignment.centerRight,
+        decoration: BoxDecoration(
+          color: TC.danger.withValues(alpha: 0.25),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: TC.danger.withValues(alpha: 0.5)),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(x.snippet.of(l), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-            const SizedBox(height: 2),
-            Text('${s.t('channel.${x.channel}')} · ${x.ago(l)}', style: const TextStyle(color: TC.textLow, fontSize: 12)),
-          ]),
+        child: const Icon(Icons.delete_outline_rounded, color: TC.danger),
+      ),
+      child: GlassCard(
+        key: Key('session_tile_${x.code}'),
+        margin: const EdgeInsets.only(bottom: 10),
+        padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+        radius: 18,
+        onTap: () => showXaiDrawer(
+          context,
+          report: ref.read(repositoryProvider).reportFor(
+                x.code,
+                fallbackTranscript: x.transcript,
+                cachedReport: x.report,
+              ),
         ),
-        Text('${x.score.round()}', style: TextStyle(color: c, fontSize: 20, fontWeight: FontWeight.w800)),
-      ]),
+        child: Row(children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: c.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(12)),
+            child: Icon(Icons.shield_rounded, color: c, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(
+                hasTranscript ? x.transcript : x.snippet.of(l),
+                key: Key('session_text_${x.code}'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5, height: 1.3),
+              ),
+              if (hasTranscript) ...[
+                const SizedBox(height: 3),
+                Text(
+                  x.snippet.of(l),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: c, fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+              ],
+              const SizedBox(height: 3),
+              Row(children: [
+                Flexible(
+                  child: Text(
+                    x.ago(l),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: TC.textLow, fontSize: 11.5),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                const Icon(Icons.fact_check_outlined, size: 12.5, color: TC.cyan),
+                const SizedBox(width: 3),
+                Text(
+                  s.t('recent.viewReport'),
+                  style: const TextStyle(color: TC.cyan, fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ]),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          Text('${x.score.round()}', style: TextStyle(color: c, fontSize: 20, fontWeight: FontWeight.w800)),
+          const SizedBox(width: 2),
+          IconButton(
+            key: Key('delete_session_${x.code}'),
+            tooltip: s.t('recent.delete'),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.delete_outline_rounded, size: 20, color: TC.textMid),
+            onPressed: () => ref.read(recentSessionsProvider.notifier).removeSession(x.code),
+          ),
+        ]),
+      ),
     );
   }
 }

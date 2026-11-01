@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Dict, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -10,10 +10,12 @@ class AnalyzeRequest(BaseModel):
     user_id: Optional[UUID] = None
     session_code: Optional[str] = None
     persist: bool = True
+    audio_telemetry: Optional[Dict[str, float]] = None
 
 
 class ForensicsRequest(BaseModel):
     transcript: str = Field(min_length=1, max_length=20000)
+    audio_telemetry: Optional[Dict[str, float]] = None
 
 
 class ScambaitStartRequest(BaseModel):

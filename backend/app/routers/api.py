@@ -48,7 +48,11 @@ def analyze(req: AnalyzeRequest, db: Session = Depends(get_db)):
 async def forensics(code: str, req: ForensicsRequest, db: Session = Depends(get_db)):
     """Run the multi-agent XAI pass (Llama-3-Taiwan-70B, rule-based fallback) and store it."""
     sess = _session_or_404(db, code)
-    report = await run_llm_forensics(req.transcript, analyze_text(req.transcript))
+    report = await run_llm_forensics(
+        req.transcript,
+        analyze_text(req.transcript),
+        audio_telemetry=req.audio_telemetry,
+    )
     svc.save_report(db, sess, report)
     return svc.build_payload(db, sess)
 
@@ -63,6 +67,23 @@ def list_sessions(user_id: uuid.UUID, limit: int = 50, db: Session = Depends(get
     rows = db.scalars(select(DetectionSession).where(DetectionSession.user_id == user_id)
                       .order_by(DetectionSession.created_at.desc()).limit(min(limit, 200))).all()
     return [svc.session_summary(r) for r in rows]
+
+
+@router.delete("/sessions/{code}")
+def delete_session(code: str, db: Session = Depends(get_db)):
+    sess = _session_or_404(db, code)
+    db.delete(sess)
+    db.commit()
+    return {"deleted": code}
+
+
+@router.delete("/sessions")
+def clear_sessions(user_id: uuid.UUID, db: Session = Depends(get_db)):
+    rows = db.scalars(select(DetectionSession).where(DetectionSession.user_id == user_id)).all()
+    for r in rows:
+        db.delete(r)
+    db.commit()
+    return {"deleted_count": len(rows)}
 
 
 @router.get("/metrics/24h")
@@ -112,7 +133,7 @@ def scambait_start(req: ScambaitStartRequest, db: Session = Depends(get_db)):
 
 
 @router.post("/scambaiting/{code}/turn")
-def scambait_turn(code: str, req: ScambaitTurnRequest, db: Session = Depends(get_db)):
+async def scambait_turn(code: str, req: ScambaitTurnRequest, db: Session = Depends(get_db)):
     sess = _session_or_404(db, code)
     intel = sess.intel
     if intel is None:
@@ -124,7 +145,13 @@ def scambait_turn(code: str, req: ScambaitTurnRequest, db: Session = Depends(get
     intel.extracted_account_number = found["account_number"] or intel.extracted_account_number
     intel.extracted_url = found["url"] or intel.extracted_url
     db.commit()
-    return {"ai_reply": scambaiting.next_reply(intel.turns_count), "intel": svc.intel_dict(intel)}
+    intel_payload = svc.intel_dict(intel)
+    reply = await scambaiting.generate_reply_async(
+        intel.turns_count,
+        scammer_text=req.scammer_text,
+        current_intel=intel_payload,
+    )
+    return {"ai_reply": reply, "intel": intel_payload}
 
 
 @router.get("/scambaiting/{code}/summary")

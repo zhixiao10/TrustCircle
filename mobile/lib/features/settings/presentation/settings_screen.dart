@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/constants/app_constants.dart';
 import '../../../core/data/trustcircle_repository.dart';
 import '../../../core/localization/app_strings.dart';
 import '../../../core/theme/app_theme.dart';
@@ -20,8 +19,6 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   late final TextEditingController _url = TextEditingController(text: ref.read(settingsProvider).backendUrl);
-  String _modelMsg = '';
-  bool _checking = false;
   bool? _serverOk;
   bool _overlayGranted = false;
 
@@ -37,20 +34,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void dispose() {
     _url.dispose();
     super.dispose();
-  }
-
-  Future<void> _checkModel(S s) async {
-    setState(() {
-      _checking = true;
-      _modelMsg = s.t('settings.model.checking');
-    });
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
-    if (mounted) {
-      setState(() {
-        _checking = false;
-        _modelMsg = s.t('settings.model.upToDate');
-      });
-    }
   }
 
   Future<void> _testServer() async {
@@ -69,7 +52,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final locale = ref.watch(localeProvider);
     final st = ref.watch(settingsProvider);
     final ctl = ref.read(settingsProvider.notifier);
-    final engine = ref.watch(engineProvider);
 
     Widget section(String title, List<Widget> children) => Padding(
           padding: const EdgeInsets.only(bottom: 14),
@@ -98,8 +80,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         Text(s.t('settings.title'), style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
         const SizedBox(height: 14),
         section(s.t('settings.language'), [
-          Text(s.t('settings.language.sub'), style: const TextStyle(color: TC.textLow, fontSize: 12.5)),
-          const SizedBox(height: 10),
           SizedBox(
             width: double.infinity,
             child: SegmentedButton<AppLocale>(
@@ -131,34 +111,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(s.t('settings.model.version'), style: const TextStyle(fontWeight: FontWeight.w700)),
-                Text(
-                  engine.when(
-                    data: (e) => e.name,
-                    loading: () => s.t('common.loading'),
-                    error: (e, _) => '$e',
-                  ),
-                  style: const TextStyle(color: TC.textLow, fontSize: 12),
-                ),
               ]),
             ),
-            TextButton(
-              key: const Key('check_model_update'),
-              onPressed: _checking ? null : () => _checkModel(s),
-              child: Text(s.t('settings.model.check'), style: const TextStyle(color: TC.cyan, fontWeight: FontWeight.w700)),
-            ),
           ]),
-          if (_modelMsg.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(_modelMsg, key: const Key('model_msg'), style: const TextStyle(color: TC.safe, fontSize: 12.5)),
-            ),
           toggle(s.t('settings.model.autoUpdate'), st.autoUpdateModel, (v) => ctl.update((x) => x.copyWith(autoUpdateModel: v))),
         ]),
         section(s.t('settings.sensors'), [
           toggle(s.t('settings.sensor.call'), st.callDetection, (v) => ctl.update((x) => x.copyWith(callDetection: v))),
           toggle(s.t('settings.sensor.mic'), st.speechToText, (v) => ctl.update((x) => x.copyWith(speechToText: v))),
           toggle(s.t('settings.sensor.sms'), st.smsScan, (v) => ctl.update((x) => x.copyWith(smsScan: v))),
-          toggle(s.t('settings.sensor.link'), st.linkCheck, (v) => ctl.update((x) => x.copyWith(linkCheck: v))),
         ]),
         section(s.t('settings.privacy'), [
           toggle(s.t('settings.federated'), st.federated, (v) => ctl.update((x) => x.copyWith(federated: v)),
@@ -228,7 +189,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
             child: Text(
-              'TrustCircle v${AppConstants.version}\nUnified Multi-Agent AI System for Real-Time Omnichannel Scam Detection',
+              '即時詐騙偵測多代理 AI 系統',
               style: const TextStyle(color: TC.textMid, fontSize: 13, height: 1.4),
             ),
           ),

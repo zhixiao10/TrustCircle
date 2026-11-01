@@ -43,11 +43,63 @@ class TimelineEntry {
 
   factory TimelineEntry.fromJson(Map j) => TimelineEntry(
         time: (j['time'] ?? '').toString(),
-        speaker: (j['speaker'] ?? 'Scammer').toString(),
+        speaker: (j['speaker'] ?? '').toString(),
         originalZh: (j['original_chinese_transcript'] ?? '').toString(),
         quote: (j['original_quote'] ?? '').toString(),
         category: (j['category'] ?? '').toString(),
       );
+}
+
+class TilaAcousticMetrics {
+  const TilaAcousticMetrics({
+    this.speakingRateCps = 0.0,
+    this.pitchTensionHz = 0.0,
+    this.energySpikeDb = 0.0,
+    this.pauseRatio = 0.0,
+    this.hasAudioTelemetry = false,
+  });
+  final double speakingRateCps;
+  final double pitchTensionHz;
+  final double energySpikeDb;
+  final double pauseRatio;
+  final bool hasAudioTelemetry;
+
+  factory TilaAcousticMetrics.fromJson(Object? j, {String? analysisMode}) {
+    if (j is! Map) return const TilaAcousticMetrics();
+    final hasAudio = analysisMode != null
+        ? analysisMode.contains('acoustic_telemetry')
+        : (j['has_audio_telemetry'] == true);
+    return TilaAcousticMetrics(
+      speakingRateCps: ((j['speaking_rate_cps'] ?? 0.0) as num).toDouble(),
+      pitchTensionHz: ((j['pitch_tension_hz'] ?? 0.0) as num).toDouble(),
+      energySpikeDb: ((j['energy_spike_db'] ?? 0.0) as num).toDouble(),
+      pauseRatio: ((j['pause_ratio'] ?? 0.0) as num).toDouble(),
+      hasAudioTelemetry: hasAudio,
+    );
+  }
+}
+
+class TilaCoercionMetrics {
+  const TilaCoercionMetrics({
+    this.imperativeCoercion = 0.0,
+    this.speechPacePressure = 0.0,
+    this.threatEscalationSlope = 0.0,
+    this.vocalArousal = 0.0,
+  });
+  final double imperativeCoercion;
+  final double speechPacePressure;
+  final double threatEscalationSlope;
+  final double vocalArousal;
+
+  factory TilaCoercionMetrics.fromJson(Object? j) {
+    if (j is! Map) return const TilaCoercionMetrics();
+    return TilaCoercionMetrics(
+      imperativeCoercion: ((j['imperative_coercion'] ?? 0.0) as num).toDouble(),
+      speechPacePressure: ((j['speech_pace_pressure'] ?? 0.0) as num).toDouble(),
+      threatEscalationSlope: ((j['threat_escalation_slope'] ?? 0.0) as num).toDouble(),
+      vocalArousal: ((j['vocal_arousal'] ?? 0.0) as num).toDouble(),
+    );
+  }
 }
 
 class XaiReport {
@@ -65,6 +117,9 @@ class XaiReport {
     required this.tilaTone,
     required this.timeline,
     required this.mitigation,
+    this.tilaAcoustic = const TilaAcousticMetrics(),
+    this.tilaCoercion = const TilaCoercionMetrics(),
+    this.tilaMarkers = const [],
     this.sessionCode,
     this.score,
   });
@@ -80,6 +135,9 @@ class XaiReport {
   final BiList sebaTactics;
   final double tilaUrgency;
   final Bi tilaTone;
+  final TilaAcousticMetrics tilaAcoustic;
+  final TilaCoercionMetrics tilaCoercion;
+  final List<String> tilaMarkers;
   final List<TimelineEntry> timeline;
   final BiList mitigation;
   final String? sessionCode;
@@ -97,6 +155,7 @@ class XaiReport {
     final timeline = (j['red_flag_timeline'] as List?) ?? const [];
     final session = j['session_payload'] as Map?;
     final fast = j['fast_path_evaluation'] as Map?;
+    final mode = tila['analysis_mode']?.toString();
     return XaiReport(
       engine: (j['xai_engine'] ?? j['engine'] ?? 'rule-based-offline').toString(),
       clcaStatus: (clca['status'] ?? 'SAFE').toString(),
@@ -109,6 +168,9 @@ class XaiReport {
       sebaTactics: BiList.fromJson(seba['tactics_used']),
       tilaUrgency: ((tila['urgency_rating'] ?? 0) as num).toDouble(),
       tilaTone: Bi.fromJson(tila['tone']),
+      tilaAcoustic: TilaAcousticMetrics.fromJson(tila['acoustic_metrics'], analysisMode: mode),
+      tilaCoercion: TilaCoercionMetrics.fromJson(tila['coercion_metrics']),
+      tilaMarkers: ((tila['detected_markers'] as List?) ?? const []).map((e) => e.toString()).toList(),
       timeline: timeline.whereType<Map>().map(TimelineEntry.fromJson).toList(),
       mitigation: BiList.fromJson(j['mitigation_guidance']),
       sessionCode: session?['session_id']?.toString(),
