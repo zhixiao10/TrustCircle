@@ -11,10 +11,17 @@ multi-agent forensic analysis, and guardian-family coordination.**
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi)](https://fastapi.tiangolo.com)
 [![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python)](https://python.org)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Render-46E3B7?logo=render&logoColor=white)](https://trustcircle-gufn.onrender.com/)
 
-[Architecture](#-architecture) · [Features](#-features) · [Quick Start](#-quick-start) · [API Docs](docs/API.md) · [Flutter Docs](docs/FLUTTER.md) · [Database](docs/DATABASE.md) · [Deployment](docs/DEPLOYMENT.md)
+[Live Demo](https://trustcircle-gufn.onrender.com/) · [Architecture](#-architecture) · [Features](#-features) · [Quick Start](#-quick-start) · [API Docs](docs/API.md) · [Flutter Docs](docs/FLUTTER.md) · [Database](docs/DATABASE.md) · [Deployment](docs/DEPLOYMENT.md)
 
 </div>
+
+---
+
+## 🌐 Live Demo
+
+🔗 **[https://trustcircle-gufn.onrender.com/](https://trustcircle-gufn.onrender.com/)**
 
 ---
 
